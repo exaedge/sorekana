@@ -15,6 +15,7 @@
 "settings.enable_report_prompts" = "Offer to report missing candidates";
 "settings.open_reports" = "Conversion Report Drafts…";
 "settings.version" = "Version %1$@ (build %2$@)";
+"settings.exaedge_website" = "ExaEdge website";
 "settings.reselect_input_source" = "After saving, reselect Sorekana to apply changes to digit width and punctuation.";
 "settings.load_failed" = "Couldn’t load settings. Check settings.plist.";
 "settings.saved" = "Settings saved.";

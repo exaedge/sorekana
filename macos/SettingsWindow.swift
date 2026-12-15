@@ -56,7 +56,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
 
     init() {
         let minimumWidth: CGFloat = 440
-        let height: CGFloat = CandidateReports.isAvailable ? 368 : 344
+        let height: CGFloat = CandidateReports.isAvailable ? 392 : 368
         let padding: CGFloat = 24
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: minimumWidth, height: height),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -119,11 +119,19 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         }
         versionLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         versionLabel.textColor = .secondaryLabelColor
+        let websiteButton = NSButton(title: InterfaceLanguage.current.text("settings.exaedge_website"),
+                                     target: self, action: #selector(openExaEdgeWebsite(_:)))
+        websiteButton.bezelStyle = .inline
+        websiteButton.controlSize = .small
+        let footer = NSStackView(views: [versionLabel, websiteButton])
+        footer.orientation = .vertical
+        footer.alignment = .leading
+        footer.spacing = 4
 
         guard let content = window.contentView else { return }
         let controlsWidth = max(form.fittingSize.width, options.fittingSize.width)
         window.setContentSize(NSSize(width: max(minimumWidth, ceil(controlsWidth) + 2 * padding), height: height))
-        for view in [form, options, status, versionLabel, buttons] as [NSView] {
+        for view in [form, options, status, footer, buttons] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
         }
@@ -138,9 +146,10 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             buttons.topAnchor.constraint(greaterThanOrEqualTo: status.bottomAnchor, constant: 8),
             buttons.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -padding),
             buttons.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -18),
-            versionLabel.leadingAnchor.constraint(equalTo: status.leadingAnchor),
-            versionLabel.centerYAnchor.constraint(equalTo: buttons.centerYAnchor),
-            versionLabel.trailingAnchor.constraint(lessThanOrEqualTo: buttons.leadingAnchor, constant: -12),
+            footer.topAnchor.constraint(greaterThanOrEqualTo: status.bottomAnchor, constant: 8),
+            footer.leadingAnchor.constraint(equalTo: status.leadingAnchor),
+            footer.bottomAnchor.constraint(equalTo: buttons.bottomAnchor),
+            footer.trailingAnchor.constraint(lessThanOrEqualTo: buttons.leadingAnchor, constant: -12),
         ])
         loadPreferences()
     }
@@ -169,6 +178,11 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
 
     @objc private func showReports(_ sender: Any?) {
         if CandidateReports.isAvailable, let window { reports.present(in: window) }
+    }
+
+    @objc private func openExaEdgeWebsite(_ sender: Any?) {
+        guard let url = URL(string: "https://exaedge.ai/") else { return }
+        NSWorkspace.shared.open(url)
     }
 
     private func add(_ title: String, value: String, to button: NSPopUpButton) {

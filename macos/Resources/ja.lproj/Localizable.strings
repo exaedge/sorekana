@@ -15,6 +15,7 @@
 "settings.enable_report_prompts" = "候補不足の報告を案内する";
 "settings.open_reports" = "変換報告の下書き…";
 "settings.version" = "バージョン %1$@（ビルド %2$@）";
+"settings.exaedge_website" = "ExaEdgeサイト";
 "settings.reselect_input_source" = "数字幅と句読点は、保存後に入力ソースを選び直すと反映されます。";
 "settings.load_failed" = "設定を読み込めませんでした。settings.plist を確認してください。";
 "settings.saved" = "保存しました。";

@@ -1,0 +1,998 @@
+import AppKit
+import Carbon
+import InputMethodKit
+
+@objc(LocalIMEController)
+final class LocalIMEController: IMKInputController {
+    private static let noReplacement = NSRange(location: NSNotFound, length: 0)
+    private var composition = Composition()
+    private var running = false
+    private var queued: ConversionRequest?
+    private var candidateWindow: CandidatePanel?
+    private var candidateListExpanded = false
+    // IMK gives each input session its own controller. Client identifiers can change within that session.
+    private var reportPrompt = CandidateReportPrompt()
+    private var reportSaved = false
+    private var allMarkedTextSelected = false
+    private var suspended: SuspendedComposition?
+    private var recentClientCommit: (draft: SuspendedComposition, time: TimeInterval)?
+    private var numberWidth: NumberWidth = .halfwidth
+    private var punctuation = PunctuationPreferences()
+
+    // Only retain the keys following a deferred confirmation, never the original NSEvent.
+    private struct Key {
+        let code: Int
+        let shifted: Bool
+        let character: Character?
+        var printable: Bool {
+            guard let character else { return false }
+            return character.asciiValue.map { (33...126).contains($0) } == true
+                || KeyboardSymbol.fullwidth(character) != nil || NumberWidth.digitValue(character) != nil
+        }
+    }
+    private var following: [Key] = []
+
+    private struct SuspendedComposition {
+        let composition: Composition
+        let expanded: Bool
+        let selectedAll: Bool
+        let clientID: String
+        weak var sender: AnyObject?
+        let isSessionClient: Bool
+        let range: NSRange
+        let documentLength: Int
+        let committed: String
+    }
+
+    override func menu() -> NSMenu! {
+        InterfaceLanguage.reload()
+        let menu = NSMenu(title: SettingsWindow.appName)
+        menu.autoenablesItems = false
+        menu.addItem(withTitle: "\(SettingsWindow.settingsTitle)…", action: #selector(showPreferences(_:)), keyEquivalent: "")
+        return menu
+    }
+
+    override func showPreferences(_ sender: Any!) {
+        DispatchQueue.main.async { SettingsWindow.openFromInputMenu() }
+    }
+
+    override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
+        guard let event, event.type == .keyDown, let client = sender as? IMKTextInput else { return false }
+        recentClientCommit = nil
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "a" {
+            resumeIfNeeded(in: client)
+            return selectAllMarkedText(in: client)
+        }
+        guard modifiers.intersection([.command, .control, .option]).isEmpty else { return false }
+        resumeIfNeeded(in: client)
+
+        let characters = event.characters
+        let character = characters?.count == 1 ? characters?.first : nil
+        let code = Int(event.keyCode)
+        let backspace = code != kVK_ForwardDelete && (character == "\u{8}" || character == "\u{7F}")
+        let key = Key(code: backspace ? kVK_Delete : code, shifted: event.modifierFlags.contains(.shift),
+                      character: character)
+        return handle(key, in: client)
+    }
+
+    private func handle(_ key: Key, in client: IMKTextInput) -> Bool {
+        let keyCode = key.code
+        if allMarkedTextSelected {
+            if keyCode == kVK_Delete || keyCode == kVK_ForwardDelete {
+                clear()
+                mark(in: client)
+                return true
+            }
+            allMarkedTextSelected = false
+            mark(in: client)
+            refreshCandidateWindow(in: client)
+        }
+        if composition.commitWhenReady {
+            let editing = keyCode == kVK_Delete || keyCode == kVK_Escape
+            if !editing || !following.isEmpty {
+                let enter = keyCode == kVK_Return || keyCode == kVK_ANSI_KeypadEnter
+                if following.count < 512, keyCode == kVK_Space || editing || enter || key.printable {
+                    following.append(key)
+                    return true
+                }
+                flush(to: client)
+            }
+        }
+        switch keyCode {
+        case kVK_Space:
+            if key.shifted, composition.deferCommit() {
+                following.append(key)
+                return true
+            }
+            if key.shifted || composition.isEmpty {
+                commit(to: client, suffix: key.shifted ? " " : "\u{3000}")
+            } else if moveCandidate(by: 1, in: client) {
+                return true
+            } else if let request = composition.beginConversion(numberWidth: numberWidth, punctuation: punctuation,
+                                                                context: { Self.leftContext(from: client) }) {
+                candidateListExpanded = request.localCandidates != nil
+                beginReportAttempt(request, in: client)
+                convert(request, in: client)
+            } else if composition.request == nil {
+                NSSound.beep()
+            }
+            return true
+        case kVK_UpArrow, kVK_DownArrow, kVK_Tab:
+            if keyCode == kVK_Tab, !key.shifted, composition.togglePreeditReading() {
+                mark(in: client)
+                return true
+            }
+            let previous = keyCode == kVK_UpArrow || key.shifted
+            let step = previous ? -1 : 1
+            if moveCandidate(by: step, in: client) { return true }
+        case kVK_RightArrow, kVK_LeftArrow:
+            let offset = keyCode == kVK_RightArrow ? 1 : -1
+            let converting = composition.request != nil || composition.displayedRequest != nil
+            if key.shifted, converting {
+                if let request = composition.resizeConversionRange(by: offset) {
+                    queueRangeConversion(request, in: client)
+                }
+                return true
+            }
+            if composition.hasConversionRanges {
+                if offset < 0, setCharacterForms(false, in: client) { return true }
+                if let request = composition.moveConversionFocus(by: offset) {
+                    queueRangeConversion(request, in: client)
+                }
+                return true
+            }
+            if candidateListExpanded, composition.hasCharacterForms {
+                _ = setCharacterForms(keyCode == kVK_RightArrow, in: client)
+                return true
+            }
+            if converting { return true }
+        case kVK_Return, kVK_ANSI_KeypadEnter:
+            guard !composition.isEmpty else { return false }
+            if !composition.deferCommit(learning: true) { commit(to: client, learning: true) }
+            return true
+        case kVK_Escape:
+            guard !composition.isEmpty else { return false }
+            if setCharacterForms(false, in: client) { return true }
+            let displayed = composition.displayedRequest?.id
+            if composition.cancelConversion() {
+                queued = nil
+                reportPrompt.cancel(displayed)
+                reportSaved = false
+                candidateWindow?.hide()
+            } else {
+                clear()
+            }
+            mark(in: client)
+            return true
+        case kVK_Delete:
+            guard !composition.isEmpty else { return false }
+            resetReportPrompt()
+            composition.backspace()
+            if queued != composition.request { queued = nil }
+            candidateWindow?.hide()
+            mark(in: client)
+            if composition.candidate != nil { refreshCandidateWindow(in: client) }
+            return true
+        default:
+            break
+        }
+
+        guard let character = key.character else {
+            if !composition.isEmpty { commit(to: client) }
+            return false
+        }
+
+        if (composition.candidate != nil || composition.request != nil), !key.shifted,
+           let index = Self.candidateIndex(for: character) {
+            if index >= 0, composition.deferCommit(at: index, learning: true) { return true }
+            if index >= 0, composition.selectCandidate(at: index) {
+                commit(to: client, learning: true)
+            } else {
+                NSSound.beep()
+            }
+            return true
+        }
+
+        if key.printable {
+            if composition.deferCommit() {
+                following.append(key)
+                return true
+            }
+            if composition.candidate != nil { commit(to: client) }
+        }
+
+        if !accepts(character), let symbol = KeyboardSymbol.fullwidth(character) {
+            resetReportPrompt()
+            if composition.appendTrailingSymbol(symbol) {
+                mark(in: client)
+            } else {
+                NSSound.beep()
+            }
+            return true
+        }
+
+        let uppercase = character.asciiValue.map { (65...90).contains($0) } ?? false
+        let digit = NumberWidth.digitValue(character)
+        if digit != nil || uppercase || accepts(character) {
+            resetReportPrompt()
+            let edited: Bool
+            if let digit {
+                edited = composition.appendLiteral(String(numberWidth.format(digit)))
+            } else if uppercase {
+                edited = composition.appendLiteral(String(character))
+            } else if ",.".contains(character) {
+                edited = composition.appendPunctuation(character, preferences: punctuation)
+            } else {
+                edited = composition.append(character) { keys in
+                    CandidateHistory.preeditReading(for: keys, context: { Self.leftContext(from: client) })
+                }
+            }
+            if edited {
+                queued = nil
+                mark(in: client)
+            } else {
+                NSSound.beep()
+            }
+            return true
+        }
+
+        if !composition.isEmpty {
+            commit(to: client)
+        }
+        return false
+    }
+
+    override func commitComposition(_ sender: Any!) {
+        guard !composition.isEmpty else { return }
+        if let client = sender as? IMKTextInput {
+            if let draft = draftForResume(in: client) {
+                recentClientCommit = (draft, ProcessInfo.processInfo.systemUptime)
+            }
+            flush(to: client)
+        } else {
+            clear()
+        }
+    }
+
+    override func deactivateServer(_ sender: Any!) {
+        resetReportPrompt()
+        if let client = sender as? IMKTextInput {
+            let justCommitted = recentClientCommit.flatMap { entry in
+                ProcessInfo.processInfo.systemUptime - entry.time < 0.25 ? entry.draft : nil
+            }
+            if let draft = draftForResume(in: client) ?? justCommitted {
+                suspended = draft
+            }
+            flush(to: client)
+        } else {
+            clear()
+        }
+        recentClientCommit = nil
+        candidateWindow?.hide()
+        super.deactivateServer(sender)
+    }
+
+    override func activateServer(_ sender: Any!) {
+        super.activateServer(sender)
+        resetReportPrompt()
+        (numberWidth, punctuation) = LocalConversion.typingPreferences()
+        CandidateHistory.refreshPreeditReadings()
+        LocalConversion.primaryQueue.async { LocalConversion.preparePrimary() }
+    }
+
+    override func didCommand(by selector: Selector!, client sender: Any!) -> Bool {
+        guard selector == NSSelectorFromString("selectAll:"), let client = sender as? IMKTextInput else { return false }
+        recentClientCommit = nil
+        resumeIfNeeded(in: client)
+        return selectAllMarkedText(in: client)
+    }
+
+    private func selectAllMarkedText(in client: IMKTextInput) -> Bool {
+        guard !composition.isEmpty else { return false }
+        resetReportPrompt()
+        allMarkedTextSelected = true
+        candidateWindow?.hide()
+        mark(in: client)
+        return true
+    }
+
+    private func draftForResume(in client: IMKTextInput) -> SuspendedComposition? {
+        guard !composition.isEmpty, !composition.commitWhenReady, following.isEmpty,
+              let clientID = client.uniqueClientIdentifierString(), !clientID.isEmpty else { return nil }
+        let marked = client.markedRange()
+        let length = client.length()
+        guard length != NSNotFound, marked.location != NSNotFound, marked.location >= 0,
+              marked.length > 0, marked.location <= length,
+              marked.length <= length - marked.location else { return nil }
+        var copy = composition
+        let text = copy.commit()
+        guard !text.isEmpty else { return nil }
+        let sender = client as AnyObject
+        return SuspendedComposition(composition: composition, expanded: candidateListExpanded,
+                                    selectedAll: allMarkedTextSelected, clientID: clientID,
+                                    sender: sender, isSessionClient: (self.client() as AnyObject?) === sender,
+                                    range: NSRange(location: marked.location, length: text.utf16.count),
+                                    documentLength: length - marked.length + text.utf16.count, committed: text)
+    }
+
+    private func resumeIfNeeded(in client: IMKTextInput) {
+        // Activation can arrive before the client has restored its original caret.
+        guard composition.isEmpty, let draft = suspended else { return }
+        let sender = client as AnyObject
+        // AppKit can change the client identifier when the same input session regains focus.
+        guard client.uniqueClientIdentifierString() == draft.clientID || draft.sender === sender
+                || (draft.isSessionClient && (self.client() as AnyObject?) === sender) else { return }
+        suspended = nil
+        let marked = client.markedRange()
+        let selected = client.selectedRange()
+        guard marked.location == NSNotFound || marked.length == 0,
+              selected.location == NSMaxRange(draft.range), selected.length == 0,
+              client.length() == draft.documentLength else { return }
+        var actual = draft.range
+        guard let text = client.string(from: draft.range, actualRange: &actual), actual == draft.range,
+              text == draft.committed else { return }
+
+        composition = draft.composition
+        candidateListExpanded = draft.expanded
+        allMarkedTextSelected = draft.selectedAll
+        mark(in: client, replacing: draft.range)
+        if let request = composition.request { convert(request, in: client) }
+        else { refreshCandidateWindow(in: client) }
+    }
+
+    private func accepts(_ character: Character) -> Bool {
+        "abcdefghijklmnopqrstuvwxyz-,.".contains(character)
+            || (character == "'" && composition.acceptsApostrophe)
+    }
+
+    private static func candidateIndex(for character: Character) -> Int? {
+        NumberWidth.digitValue(character).map { Int($0) - 1 }
+    }
+
+    private static func leftContext(from client: IMKTextInput) -> String? {
+        let marked = client.markedRange()
+        guard marked.location != NSNotFound, marked.location >= 0, marked.length > 0 else { return nil }
+        if marked.location == 0 { return "" }
+        let length = min(marked.location, 128)
+        let range = NSRange(location: marked.location - length, length: length)
+        var actual = range
+        guard let text = client.string(from: range, actualRange: &actual),
+              actual.location >= range.location, actual.location <= marked.location,
+              actual.length == marked.location - actual.location else { return nil }
+        let line = text.components(separatedBy: .newlines).last ?? ""
+        return String(String.UnicodeScalarView(line.unicodeScalars.filter { scalar in
+            switch scalar.properties.generalCategory {
+            case .control, .privateUse, .surrogate: return false
+            default: return scalar.value != 0xFFFD
+            }
+        }))
+    }
+
+    private func moveCandidate(by offset: Int, in client: IMKTextInput) -> Bool {
+        if composition.deferMovement(by: offset) {
+            candidateListExpanded = true
+            return true
+        }
+        guard composition.moveCandidate(by: offset) != nil else { return false }
+        candidateListExpanded = true
+        mark(in: client)
+        refreshCandidateWindow(in: client)
+        return true
+    }
+
+    private func refreshCandidateWindow(in client: IMKTextInput) {
+        guard !allMarkedTextSelected, candidateListExpanded, composition.displayedRequest != nil else { return }
+        if candidateWindow == nil {
+            candidateWindow = CandidatePanel { [weak self] row in
+                guard let self, let client = self.client() else { return }
+                if row == self.composition.candidates.count {
+                    _ = self.setCharacterForms(!self.composition.showingCharacterForms, in: client)
+                } else if self.composition.selectCandidate(at: row) {
+                    self.commit(to: client, learning: true)
+                }
+            }
+            candidateWindow?.onReport = { [weak self] in self?.saveCandidateReport() }
+        }
+        var anchor = NSRect.zero
+        let index = composition.displayedPrefix.utf16.count
+        _ = client.attributes(forCharacterIndex: index, lineHeightRectangle: &anchor)
+        if anchor.height <= 0 {
+            let marked = client.markedRange()
+            if marked.location != NSNotFound, index <= marked.length {
+                anchor = client.firstRect(forCharacterRange: NSRange(location: marked.location + index, length: 0), actualRange: nil)
+            }
+        }
+        guard anchor.height > 0 else { candidateWindow?.hide(); return }
+        let action: String?
+        if composition.hasCharacterForms {
+            if composition.showingCharacterForms {
+                action = InterfaceLanguage.current.text("candidates.back_to_conversion")
+            } else {
+                action = composition.hasConversionRanges ? InterfaceLanguage.current.text("candidates.character_forms")
+                    : InterfaceLanguage.current.text("candidates.character_forms_shortcut")
+            }
+        } else {
+            action = nil
+        }
+        let report: String? = reportPrompt.visible && !composition.showingCharacterForms
+            ? (reportSaved ? InterfaceLanguage.current.text("candidates.report_saved") : InterfaceLanguage.current.text("candidates.report_missing")) : nil
+        let caption = composition.activeConversionSegment.map { segment in
+            String.localizedStringWithFormat(InterfaceLanguage.current.text("candidates.segment"), segment.number, segment.count, segment.reading)
+        }
+        candidateWindow?.show(composition.candidates, selection: composition.selection, near: anchor, action: action,
+                              caption: caption, report: report, reportEnabled: !reportSaved,
+                              includesKatakanaWidths: composition.showingCharacterForms)
+    }
+
+    private func beginReportAttempt(_ request: ConversionRequest, in client: IMKTextInput) {
+        guard CandidateReports.isAvailable else { return }
+        let offset = client.markedRange().location
+        guard CandidateHistory.canLearn(request), offset != NSNotFound, offset >= 0,
+              (try? LocalConversion.settingsSnapshot()[CandidateReports.promptSetting]) == "enabled" else {
+            resetReportPrompt()
+            return
+        }
+        reportSaved = false
+        let location = CandidateReportPrompt.Location(offset: offset, reading: request.reading, context: request.context)
+        reportPrompt.begin(request.id, at: location, now: ProcessInfo.processInfo.systemUptime)
+    }
+
+    private func saveCandidateReport() {
+        guard CandidateReports.isAvailable, reportPrompt.visible, !reportSaved, let request = composition.displayedRequest,
+              let client = client(),
+              (try? LocalConversion.settingsSnapshot()[CandidateReports.promptSetting]) == "enabled" else { return }
+        do {
+            try CandidateReports.create(reading: request.reading)
+            reportSaved = true
+            refreshCandidateWindow(in: client)
+        } catch {
+            NSSound.beep()
+        }
+    }
+
+    private func resetReportPrompt() {
+        reportPrompt = CandidateReportPrompt()
+        reportSaved = false
+    }
+
+    private func setCharacterForms(_ show: Bool, in client: IMKTextInput) -> Bool {
+        guard candidateListExpanded, composition.setCharacterForms(show) else { return false }
+        mark(in: client)
+        refreshCandidateWindow(in: client)
+        return true
+    }
+
+    private func queueRangeConversion(_ request: ConversionRequest, in client: IMKTextInput) {
+        resetReportPrompt()
+        candidateListExpanded = true
+        candidateWindow?.hide()
+        mark(in: client)
+        convert(request, in: client)
+    }
+
+    private func convert(_ request: ConversionRequest, in client: IMKTextInput) {
+        if let local = request.localCandidates {
+            queued = nil
+            _ = composition.finishConversion(request, candidates: local)
+            mark(in: client)
+            refreshCandidateWindow(in: client)
+        } else {
+            queued = request
+            startQueuedConversion()
+        }
+    }
+
+    private func startQueuedConversion() {
+        guard !running, let request = queued else { return }
+        queued = nil
+        guard request == composition.request else { return }
+        running = true
+        LocalConversion.primaryQueue.async { [weak self] in
+            guard DispatchQueue.main.sync(execute: { self?.composition.request == request }) else {
+                DispatchQueue.main.async { [weak self] in
+                    self?.primaryFinished(request, candidate: nil, ranked: [], alternate: nil)
+                }
+                return
+            }
+            let result = try? LocalConversion.primary(for: request)
+            let candidate = result?.primary
+            var ranked = candidate.map { CandidateHistory.ranking(for: request, primary: $0.text) } ?? []
+            let alternate = result?.alternate.flatMap { ranked.contains($0) ? nil : $0 }
+            if let alternate {
+                ranked.insert(alternate, at: 1)
+            }
+            DispatchQueue.main.async { [weak self, ranked] in
+                self?.primaryFinished(request, candidate: candidate, ranked: ranked, alternate: alternate)
+            }
+        }
+    }
+
+    private func primaryFinished(_ request: ConversionRequest, candidate: LocalConversion.PrimaryResult?, ranked: [String],
+                                 alternate: String?) {
+        running = false
+        defer { startQueuedConversion() }
+        guard composition.finishConversion(request, candidates: ranked, alternateCandidate: alternate) else { return }
+        guard let client = client() else { clear(); return }
+        let waitForNumber = composition.requestedIndex.map { !composition.candidates.indices.contains($0) } ?? false
+        if composition.commitWhenReady, candidate == nil || !waitForNumber {
+            let learns = composition.learnOnDeferredCommit
+            let hasRequestedNumber = composition.requestedIndex != nil
+            let resolved = composition.resolveNumber()
+            commitAndContinue(to: client, learning: learns && (!hasRequestedNumber || resolved))
+        } else if let candidate {
+            if !composition.commitWhenReady {
+                if reportPrompt.present(request.id, now: ProcessInfo.processInfo.systemUptime) {
+                    candidateListExpanded = true
+                }
+                mark(in: client)
+                refreshCandidateWindow(in: client)
+            }
+            LocalConversion.alternativesQueue.async { [weak self] in
+                guard DispatchQueue.main.sync(execute: { self?.composition.displayedRequest == request }) else { return }
+                let alternatives = (try? LocalConversion.alternatives(for: request.modelReading, context: request.context, after: candidate)) ?? []
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.composition.displayedRequest == request else { return }
+                    let changed = self.composition.addAlternatives(alternatives, for: request)
+                    if self.composition.requestedIndex != nil {
+                        guard let client = self.client() else { self.clear(); return }
+                        let learns = self.composition.learnOnDeferredCommit
+                        if self.composition.resolveNumber() {
+                            self.commitAndContinue(to: client, learning: learns)
+                        } else {
+                            NSSound.beep()
+                            self.mark(in: client)
+                            self.refreshCandidateWindow(in: client)
+                            self.replayFollowing(in: client)
+                        }
+                    } else if changed, let client = self.client() {
+                        self.refreshCandidateWindow(in: client)
+                    }
+                }
+            }
+        } else {
+            if composition.hasConversionRanges {
+                mark(in: client)
+                refreshCandidateWindow(in: client)
+            }
+            NSSound.beep()
+        }
+    }
+
+    private func mark(in client: IMKTextInput, replacing replacement: NSRange = LocalIMEController.noReplacement) {
+        let text = composition.markedText
+        let selectedAll = allMarkedTextSelected ? NSRange(location: 0, length: text.utf16.count) : nil
+        guard let active = composition.activeSelection else {
+            client.setMarkedText(text, selectionRange: selectedAll ?? NSRange(location: text.utf16.count, length: 0),
+                                 replacementRange: replacement)
+            return
+        }
+        let marked = NSMutableAttributedString(string: text, attributes: [.underlineStyle: NSUnderlineStyle.single.rawValue])
+        for (index, clause) in composition.conversionClauses.enumerated() {
+            marked.addAttribute(.markedClauseSegment, value: index, range: clause)
+        }
+        marked.addAttribute(.underlineStyle, value: NSUnderlineStyle.thick.rawValue, range: active)
+        client.setMarkedText(marked, selectionRange: selectedAll ?? active, replacementRange: replacement)
+    }
+
+    private func commitAndContinue(to client: IMKTextInput, learning: Bool = false) {
+        commit(to: client, learning: learning)
+        replayFollowing(in: client)
+    }
+
+    private func replayFollowing(in client: IMKTextInput) {
+        let keys = following
+        following.removeAll()
+        for key in keys {
+            if !handle(key, in: client), key.printable, let character = key.character {
+                client.insertText(String(character), replacementRange: Self.noReplacement)
+            }
+        }
+    }
+
+    private func flush(to client: IMKTextInput) {
+        // Before a client change, finish each queued segment locally, even if inference is pending.
+        repeat { commitAndContinue(to: client) } while !composition.isEmpty
+    }
+
+    private func commit(to client: IMKTextInput, suffix: String = "", learning: Bool = false) {
+        guard !composition.isEmpty || !suffix.isEmpty else { return }
+        resetReportPrompt()
+        let choices = learning ? composition.choicesToLearn : []
+        let text = composition.commit() + suffix
+        allMarkedTextSelected = false
+        queued = nil
+        candidateWindow?.hide()
+        client.insertText(text, replacementRange: Self.noReplacement)
+        CandidateHistory.record(choices)
+    }
+
+    private func clear() {
+        resetReportPrompt()
+        composition.cancel()
+        allMarkedTextSelected = false
+        following.removeAll()
+        queued = nil
+        candidateWindow?.hide()
+    }
+}
+
+private func runReportPromptSelfTest() -> Bool {
+    let location = CandidateReportPrompt.Location(offset: 3, reading: "こうほ", context: "この")
+    var prompt = CandidateReportPrompt()
+    let unshown = UUID()
+    prompt.begin(unshown, at: location, now: 0)
+    prompt.cancel(unshown)
+    for now in [1.0, 2.0] {
+        let request = UUID()
+        prompt.begin(request, at: location, now: now)
+        guard !prompt.present(request, now: now), !prompt.present(request, now: now), !prompt.visible else {
+            return false
+        }
+        prompt.cancel(request)
+    }
+    let third = UUID()
+    prompt.begin(third, at: location, now: 3)
+    guard prompt.present(third, now: 3), prompt.visible, !prompt.present(third, now: 3) else { return false }
+    prompt.cancel(third)
+    prompt.begin(third, at: location, now: 4)
+    guard !prompt.present(third, now: 4), !prompt.visible else { return false }
+    let other = CandidateReportPrompt.Location(offset: 3, reading: "こうほ", context: "その")
+    prompt.begin(third, at: other, now: 5)
+    guard !prompt.present(third, now: 5) else { return false }
+    prompt.cancel(third)
+    prompt.begin(third, at: other, now: 6)
+    guard !prompt.present(third, now: 6) else { return false }
+    prompt.cancel(third)
+    prompt.begin(third, at: other, now: 65)
+    return !prompt.present(third, now: 65) && !prompt.visible
+}
+
+private func runSelfTest() -> Bool {
+    guard let controller = Bundle.main.object(forInfoDictionaryKey: "InputMethodServerControllerClass") as? String,
+          NSClassFromString(controller) === LocalIMEController.self,
+          Romaji.kana("konnnichiha", finalize: true) == "こんにちは",
+          Romaji.kana("konnichiha", finalize: true, reuseSecondN: true) == "こんにちは",
+          Romaji.kana("gakkou", finalize: true) == "がっこう",
+          Romaji.kana("kin'en", finalize: true) == "きんえん",
+          Romaji.kana("shinkansen", finalize: true) == "しんかんせん" else { return false }
+
+    let kanaCases = [
+        ("jye", "じぇ"), ("je", "じぇ"), ("zye", "じぇ"), ("jixe", "じぇ"),
+        ("she", "しぇ"), ("sye", "しぇ"), ("che", "ちぇ"), ("tye", "ちぇ"), ("cye", "ちぇ"),
+        ("thi", "てぃ"), ("dhi", "でぃ"), ("dwu", "どぅ"), ("tse", "つぇ"), ("whe", "うぇ"),
+        ("dye", "ぢぇ"), ("vye", "ゔぇ"), ("le", "ぇ"), ("ltsu", "っ"),
+        ("jyenere-ta-", "じぇねれーたー"), ("jjye", "っじぇ"), ("an'i", "あんい"), ("anni", "あんい"),
+    ]
+    for (keys, expected) in kanaCases {
+        var input = Composition()
+        for key in keys { guard input.append(key) else { return false } }
+        guard input.markedText == expected, input.commit() == expected else { return false }
+    }
+
+    for (keys, expected) in [("nan'nohito", "何の人"), ("otokonohito", "男の人")] {
+        var input = Composition()
+        for key in keys { guard input.append(key) else { return false } }
+        guard let request = input.beginConversion(),
+              let result = LocalConversion.primaryQueue.sync(execute: { try? LocalConversion.primary(for: request) }),
+              result.primary.text == expected, input.finishConversion(request, candidates: [result.primary.text]),
+              input.commit() == expected else { return false }
+    }
+
+    for (keys, reading, alternate, spellings) in [
+        ("koukannyou", "こうかんよう", "こうかんにょう", ["交換尿", "交換用"]),
+        ("anni", "あんい", "あんに", ["安易"]),
+        ("shinnyuu", "しんゆう", "しんにゅう", ["親友"]),
+        ("kennyou", "けんよう", "けんにょう", ["検尿", "兼用"]),
+    ] {
+        var input = Composition()
+        for key in keys { guard input.append(key) else { return false } }
+        guard input.markedText == reading, let ambiguous = input.beginConversion(), ambiguous.reading == reading,
+              ambiguous.alternateReading == alternate,
+              let result = LocalConversion.primaryQueue.sync(execute: { try? LocalConversion.primary(for: ambiguous) }),
+              let other = result.alternate, input.finishConversion(ambiguous, candidates: [result.primary.text, other]),
+              input.candidates.first == result.primary.text,
+              Set(input.candidates).isSuperset(of: spellings), let expected = spellings.last,
+              input.selectCandidate(expected), input.commit() == expected else { return false }
+    }
+    var composition = Composition()
+    for key in "kennyou" { guard composition.append(key) else { return false } }
+    guard composition.togglePreeditReading(), composition.markedText == "けんにょう",
+          let revised = composition.beginConversion(), revised.reading == "けんにょう", revised.alternateReading == "けんよう",
+          composition.cancelConversion(), composition.markedText == "けんにょう",
+          composition.togglePreeditReading(), composition.commit() == "けんよう" else { return false }
+    for (keys, expected) in [("annni", "あんに"), ("shinnnyou", "しんにょう"), ("kennnyou", "けんにょう"),
+                             ("zannnyou", "ざんにょう"), ("ken'nyou", "けんにょう"), ("ken'you", "けんよう")] {
+        for key in keys { guard composition.append(key) else { return false } }
+        guard composition.markedText == expected, !composition.togglePreeditReading(),
+              let request = composition.beginConversion(), request.reading == expected, request.alternateReading == nil else {
+            return false
+        }
+        composition.cancel()
+    }
+    for key in "koukannyouwo" { guard composition.append(key) else { return false } }
+    guard composition.markedText == "こうかんようを", composition.commit() == "こうかんようを" else { return false }
+    for key in "koukan'you" { guard composition.append(key) else { return false } }
+    guard let exact = composition.beginConversion(), exact.reading == "こうかんよう", exact.alternateReading == nil else { return false }
+    composition.cancel()
+    for key in "jye" { guard composition.append(key) else { return false } }
+    guard let extendedKana = composition.beginConversion(), extendedKana.reading == "じぇ",
+          composition.finishConversion(extendedKana, candidates: ["ジェ"]),
+          composition.candidates.contains("jye"), composition.commit() == "ジェ" else { return false }
+    for key in "henkannnotesuto" {
+        guard composition.append(key) else { return false }
+    }
+    guard composition.markedText == "へんかんのてすと",
+          let obsolete = composition.beginConversion(),
+          composition.beginConversion() == nil else { return false }
+    composition.backspace()
+    guard !composition.finishConversion(obsolete, candidates: ["古い候補"]),
+          composition.markedText == "へんかんのてす",
+          composition.append("t"), composition.append("o"),
+          let failure = composition.beginConversion(),
+          composition.finishConversion(failure, candidates: []),
+          composition.markedText == "へんかんのてすと",
+          let request = composition.beginConversion() else { return false }
+
+    let primary = LocalConversion.primaryQueue.sync { try? LocalConversion.primary(for: request.reading) }
+    guard let primary, primary.text == "変換のテスト",
+          composition.finishConversion(request, candidates: [primary.text]),
+          composition.markedText == "変換のテスト",
+          composition.candidates.contains("ヘンカンノテスト"),
+          composition.selectCandidate("へんかんのてすと"),
+          composition.commit() == "へんかんのてすと", composition.isEmpty else { return false }
+
+    let speed = LocalConversion.primaryQueue.sync { try? LocalConversion.primary(for: "はやくなる") }
+    guard speed?.text == "速くなる" else { return false }
+    let counter = LocalConversion.primaryQueue.sync { try? LocalConversion.primary(for: "かい", context: "今日で三") }
+    guard let counter, counter.text == "回",
+          let alternatives = try? LocalConversion.alternatives(for: "かい", after: counter),
+          alternatives.contains("回") else { return false }
+    let screen = LocalConversion.primaryQueue.sync {
+        try? LocalConversion.primary(for: "うつる", context: "画面に")
+    }
+    let model = (try? LocalConversion.settingsSnapshot()["Model"]) ?? LocalConversion.defaultModel
+    guard let screen, (model == "jinen-v2-xsmall" || screen.text == "映る"),
+          let homophones = try? LocalConversion.alternatives(for: "うつる", context: "画面に", after: screen),
+          Set(homophones + [screen.text]).isSuperset(of: ["映る", "移る", "写る"]) else { return false }
+
+    for (keys, reading, expected) in [("shikou", "しこう", "試行"), ("saishikou", "さいしこう", "再試行")] {
+        var input = Composition()
+        for key in keys { guard input.append(key) else { return false } }
+        guard let request = input.beginConversion(), request.reading == reading,
+              let first = LocalConversion.primaryQueue.sync(execute: { try? LocalConversion.primary(for: request.modelReading) }),
+              input.finishConversion(request, candidates: [first.text]),
+              let alternatives = try? LocalConversion.alternatives(for: request.modelReading, after: first) else { return false }
+        _ = input.addAlternatives(alternatives, for: request)
+        guard input.candidates.first == first.text, input.candidates.filter({ $0 == expected }).count == 1,
+              input.selectCandidate(expected), input.commit() == expected else { return false }
+    }
+
+    for key in "kan" {
+        guard composition.append(key) else { return false }
+    }
+    guard let canceled = composition.beginConversion(), canceled.reading == "かん" else { return false }
+    composition.cancel()
+    guard composition.isEmpty, !composition.finishConversion(canceled, candidates: ["漢"]) else { return false }
+
+    guard composition.append("a"), let moved = composition.beginConversion(),
+          composition.deferMovement(by: -1), composition.deferMovement(by: -1),
+          composition.finishConversion(moved, candidates: ["亜"]),
+          composition.commit() == "ア",
+          composition.append("a"), let numbered = composition.beginConversion(),
+          composition.deferCommit(at: 4),
+          composition.finishConversion(numbered, candidates: ["亜"]),
+          composition.addAlternatives(["阿"], for: numbered), composition.resolveNumber(),
+          composition.commit() == "阿" else { return false }
+
+    for key in "kan" {
+        guard composition.append(key) else { return false }
+    }
+    guard let restored = composition.beginConversion(),
+          composition.deferCommit(), composition.commitWhenReady,
+          composition.finishConversion(restored, candidates: ["缶"]),
+          composition.candidates == ["缶", "かん", "カン", "kan"],
+          composition.selectCandidate(at: 1), composition.candidate == "かん",
+          composition.addAlternatives(["勘", "缶"], for: restored),
+          composition.candidates == ["缶", "かん", "カン", "kan", "勘"],
+          composition.moveCandidate(by: 1) == "カン",
+          composition.moveCandidate(by: -1) == "かん" else { return false }
+    composition.backspace()
+    guard composition.markedText == "か", !composition.commitWhenReady,
+          !composition.addAlternatives(["勘"], for: restored) else { return false }
+    composition.backspace()
+    guard composition.markedText.isEmpty, composition.isEmpty else { return false }
+
+    guard composition.appendLiteral("123"), let number = composition.beginConversion(),
+          number.localCandidates == ["123", "１２３", "百二十三", "一二三"],
+          composition.finishConversion(number, candidates: number.localCandidates ?? []),
+          composition.selectCandidate(at: 2), composition.commit() == "百二十三",
+          composition.appendLiteral("１０００５"), let wide = composition.beginConversion(numberWidth: .fullwidth),
+          wide.localCandidates == ["１０００５", "10005", "一万五", "一〇〇〇五"],
+          composition.finishConversion(wide, candidates: wide.localCandidates ?? []),
+          composition.commit() == "１０００５" else { return false }
+
+    for key in "google" { guard composition.append(key) else { return false } }
+    guard let english = composition.beginConversion(), english.localCandidates == ["google"],
+          composition.finishConversion(english, candidates: english.localCandidates ?? []),
+          composition.setCharacterForms(true), composition.candidates.contains("GOOGLE"),
+          composition.candidates.contains("ｇｏｏｇｌｅ"), composition.setCharacterForms(false),
+          composition.commit() == "google" else { return false }
+
+    guard composition.append("a"), composition.appendTrailingSymbol("？"),
+          composition.markedText == "あ？", let question = composition.beginConversion(), question.reading == "あ",
+          composition.finishConversion(question, candidates: ["亜"]), composition.markedText == "亜？",
+          composition.appendTrailingSymbol("～"), composition.markedText == "亜？～" else { return false }
+    composition.backspace()
+    guard composition.candidate == "亜", composition.commit() == "亜？" else { return false }
+
+    for key in "naze" {
+        guard composition.append(key) else { return false }
+    }
+    guard composition.markedText == "なぜ",
+          composition.appendPunctuation(","), composition.markedText == "なぜ、",
+          composition.append("a"), composition.appendPunctuation("."),
+          composition.commit() == "なぜ、あ。" else { return false }
+
+    let punctuationCases: [(Character, [String])] = [(".", ["。", ".", "．"]), (",", ["、", ",", "，"])]
+    for (key, forms) in punctuationCases {
+        for form in forms {
+            guard composition.appendPunctuation(key), let request = composition.beginConversion(),
+                  request.localCandidates == forms, composition.finishConversion(request, candidates: forms),
+                  composition.selectCandidate(form), composition.commit() == form else { return false }
+        }
+    }
+
+    let widthCases: [(String, CandidateWidth?)] = [
+        ("＠", .fullwidth), ("@", .halfwidth), ("「」", .fullwidth), ("[]", .halfwidth),
+        ("。", .fullwidth), (".", .halfwidth), ("．", .fullwidth), ("｢｣", .halfwidth),
+        ("１２３", .fullwidth), ("123", .halfwidth), ("Ｇｏｏｇｌｅ", .fullwidth), ("Google", .halfwidth),
+        ("百二十三", nil), ("かな", nil), ("カタカナ", nil), ("！！?", nil), ("入力＠", nil),
+    ]
+    guard widthCases.allSatisfy({ CandidateWidth($0.0) == $0.1 }),
+          CandidateWidth("ガ", includesKatakana: true) == .fullwidth,
+          CandidateWidth("ｶﾞ", includesKatakana: true) == .halfwidth else { return false }
+
+    for (key, wide) in zip("!@#$%^&?(){}:", "！＠＃＄％＾＆？（）｛｝：") {
+        guard KeyboardSymbol.fullwidth(key) == wide, composition.appendTrailingSymbol(wide),
+              let symbol = composition.beginConversion(), symbol.localCandidates == [String(wide), String(key)],
+              composition.finishConversion(symbol, candidates: symbol.localCandidates ?? []),
+              composition.selectCandidate(at: 1), composition.commit() == String(key) else { return false }
+    }
+    guard composition.appendTrailingSymbol("！"), composition.appendTrailingSymbol("？"),
+          let symbolRun = composition.beginConversion(), symbolRun.localCandidates == ["！？", "!?"],
+          composition.cancelConversion(), composition.markedText == "！？", composition.commit() == "！？" else { return false }
+    let symbolCases: [(Character, [String])] = [
+        ("[", ["「", "[", "『", "［", "｢"]), ("]", ["」", "]", "』", "］", "｣"]),
+        ("/", ["・", "/", "／"]), ("~", ["～", "~", "〜"]),
+        ("<", ["＜", "<", "〈", "《"]), (">", ["＞", ">", "〉", "》"]),
+    ]
+    for (key, forms) in symbolCases {
+        for form in forms {
+            guard let symbol = KeyboardSymbol.fullwidth(key), String(symbol) == forms[0],
+                  composition.appendTrailingSymbol(symbol), composition.markedText == forms[0],
+                  let request = composition.beginConversion(), request.localCandidates == forms,
+                  composition.finishConversion(request, candidates: forms), composition.selectCandidate(form),
+                  composition.commit() == form else { return false }
+        }
+    }
+    for (count, ellipsis) in [(2, "‥"), (3, "…")] {
+        for _ in 0..<count {
+            guard composition.appendPunctuation(".") else { return false }
+        }
+        guard let request = composition.beginConversion(), let forms = request.localCandidates,
+              forms.last == ellipsis, composition.finishConversion(request, candidates: forms),
+              composition.selectCandidate(ellipsis), composition.commit() == ellipsis else { return false }
+    }
+    guard runReportPromptSelfTest() else { return false }
+    guard KeyboardSymbol.fullwidth("｢") == "「", KeyboardSymbol.fullwidth("｣") == "」",
+          composition.appendTrailingSymbol("「"), composition.appendTrailingSymbol("」"),
+          let brackets = composition.beginConversion(), brackets.localCandidates == ["「」", "[]", "『』", "［］", "｢｣"],
+          composition.finishConversion(brackets, candidates: brackets.localCandidates ?? []),
+          composition.selectCandidate("『』"), composition.commit() == "『』" else { return false }
+    guard composition.appendTrailingSymbol("「"), composition.append("k"), composition.append("a"),
+          composition.append("n"), composition.append("a"), composition.appendTrailingSymbol("」"),
+          composition.markedText == "「かな」", let quoted = composition.beginConversion(), quoted.reading == "かな",
+          composition.finishConversion(quoted, candidates: ["仮名"]), composition.commit() == "「仮名」" else { return false }
+    guard composition.append("a"), composition.appendPunctuation(","), composition.append("i"),
+          composition.appendPunctuation("."), let punctuated = composition.beginConversion(),
+          punctuated.localCandidates == nil, composition.finishConversion(punctuated, candidates: ["亜、伊"]),
+          composition.candidates.prefix(3).elementsEqual(["亜、伊。", "亜,伊.", "亜，伊．"]),
+          composition.addAlternatives(["阿、意｡"], for: punctuated),
+          composition.candidates.contains("阿、意。"), composition.selectCandidate("亜,伊."),
+          composition.commit() == "亜,伊." else { return false }
+
+    let mixedPunctuation = PunctuationPreferences(period: .halfwidth, comma: .fullwidth)
+    guard composition.appendPunctuation(",", preferences: mixedPunctuation), composition.markedText == "，",
+          let customComma = composition.beginConversion(punctuation: mixedPunctuation),
+          customComma.localCandidates == ["，", "、", ","],
+          composition.finishConversion(customComma, candidates: customComma.localCandidates ?? []),
+          composition.commit() == "，", composition.append("a"),
+          composition.appendPunctuation(",", preferences: mixedPunctuation), composition.append("i"),
+          composition.appendPunctuation(".", preferences: mixedPunctuation), composition.markedText == "あ，い.",
+          let mixedSentence = composition.beginConversion(punctuation: mixedPunctuation), mixedSentence.modelReading == "あ、い。",
+          composition.finishConversion(mixedSentence, candidates: ["亜、伊。"]),
+          composition.candidates.prefix(4).elementsEqual(["亜，伊.", "亜、伊。", "亜,伊.", "亜，伊．"]),
+          composition.commit() == "亜，伊." else { return false }
+
+    guard composition.append("n"), composition.append("a") else { return false }
+    guard let pending = composition.beginConversion(), composition.deferCommit() else { return false }
+    composition.backspace()
+    guard composition.isEmpty, !composition.commitWhenReady,
+          !composition.finishConversion(pending, candidates: ["名"]),
+          composition.appendLiteral("IME"), composition.append("h"), composition.append("a"),
+          let mixed = composition.beginConversion(context: { "直前の文字" }),
+          mixed.prefix == "IME", mixed.reading == "は", mixed.context == "直前の文字IME",
+          composition.finishConversion(mixed, candidates: ["派"]), composition.markedText == "IME派",
+          composition.commit() == "IME派" else { return false }
+
+    for key in "utsuru" { guard composition.append(key) else { return false } }
+    guard let learning = composition.beginConversion(context: { "次の席に" }),
+          composition.finishConversion(learning, candidates: ["映る", "移る"]),
+          composition.choicesToLearn.isEmpty,
+          composition.moveCandidate(by: 1) == "移る",
+          composition.choicesToLearn == [CandidateSelection(candidate: LearnedCandidate(reading: "うつる", text: "移る"),
+                                                            context: "次の席に")],
+          composition.cancelConversion(), composition.choicesToLearn.isEmpty,
+          composition.commit() == "うつる" else { return false }
+
+    guard composition.appendLiteral("😀") else { return false }
+    for key in "kananihongo" {
+        guard composition.append(key) else { return false }
+    }
+    guard let whole = composition.beginConversion(), whole.reading == "かなにほんご",
+          composition.appendTrailingSymbol("？") else { return false }
+    var shortened = whole
+    for _ in 0..<4 {
+        guard let next = composition.resizeConversionRange(by: -1) else { return false }
+        shortened = next
+    }
+    guard shortened.reading == "かな", !composition.finishConversion(whole, candidates: ["古い候補"]),
+          composition.finishConversion(shortened, candidates: ["仮名", "かな"]),
+          composition.activeSelection == NSRange(location: 2, length: 2), composition.markedText == "😀仮名にほんご？",
+          composition.conversionClauses == [NSRange(location: 2, length: 2), NSRange(location: 4, length: 4)],
+          let segment = composition.activeConversionSegment, segment.number == 1, segment.count == 2, segment.reading == "かな",
+          let right = composition.moveConversionFocus(by: 1), right.reading == "にほんご", right.context == "😀仮名",
+          let split = composition.resizeConversionRange(by: -1), split.reading == "にほん",
+          composition.finishConversion(split, candidates: ["日本"]), composition.markedText == "😀仮名日本ご？",
+          let merged = composition.resizeConversionRange(by: 1), merged.reading == "にほんご",
+          composition.finishConversion(merged, candidates: ["日本語"]),
+          let left = composition.moveConversionFocus(by: -1), left.reading == "かな",
+          composition.finishConversion(left, candidates: ["佳奈"]), composition.candidate == "仮名",
+          composition.commit() == "😀仮名日本語？" else { return false }
+
+    for key in "kana" { guard composition.append(key) else { return false } }
+    guard composition.beginConversion() != nil, let split = composition.resizeConversionRange(by: -1),
+          composition.cancelConversion(), composition.activeSelection == nil, composition.markedText == "かな",
+          !composition.finishConversion(split, candidates: ["可"]) else { return false }
+    return composition.commit() == "かな" && composition.isEmpty
+}
+
+if CommandLine.arguments.dropFirst().first == "--self-test" {
+    let passed = runSelfTest()
+    print(passed ? "Composition and bundled conversion passed." : "Composition or bundled conversion failed.")
+    exit(passed ? EXIT_SUCCESS : EXIT_FAILURE)
+}
+
+if CommandLine.arguments.dropFirst().first == "--settings" {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.regular)
+    DispatchQueue.main.async { SettingsWindow.shared.present() }
+    app.run()
+    exit(EXIT_SUCCESS)
+}
+
+let bundle = Bundle.main
+guard let connectionName = bundle.object(forInfoDictionaryKey: "InputMethodConnectionName") as? String,
+      let bundleIdentifier = bundle.bundleIdentifier,
+      let server = IMKServer(name: connectionName, bundleIdentifier: bundleIdentifier) else {
+    fputs("\(SettingsWindow.appName): InputMethodKit server initialization failed.\n", stderr)
+    exit(EXIT_FAILURE)
+}
+
+withExtendedLifetime(server) {
+    InterfaceLanguage.observeChanges()
+    CandidateHistory.observePreeditChanges()
+    LocalConversion.primaryQueue.async { LocalConversion.preparePrimary() }
+    NSApplication.shared.run()
+}

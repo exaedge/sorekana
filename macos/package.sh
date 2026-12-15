@@ -1,0 +1,78 @@
+#!/bin/sh
+set -eu
+
+project="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)"
+source_dir="$project/macos"
+package_root="$project/.local/packages"
+version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$source_dir/Info.plist")"
+executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$source_dir/Info.plist")"
+minimum_macos="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$source_dir/Info.plist")"
+if ! xcrun --sdk macosx --find actool >/dev/null 2>&1; then
+    printf '%s\n' 'Building Sorekana.app requires Xcode with Icon Composer support.' >&2
+    exit 1
+fi
+mkdir -p "$package_root"
+build="$(mktemp -d "$package_root/sorekana-$version.XXXXXX")"
+app="$build/Sorekana.app"
+zip="$build/Sorekana-$version-macos-arm64.zip"
+
+# Discard only this invocation's partial output.
+trap 'rm -rf -- "$build"' EXIT
+trap 'exit 1' HUP INT TERM
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+/usr/bin/plutil -lint "$source_dir/Info.plist"
+cp "$source_dir/Info.plist" "$app/Contents/Info.plist"
+cp "$project/ime.py" "$project/LICENSE" "$project/THIRD_PARTY_NOTICES.md" "$app/Contents/Resources/"
+for locale in en ja; do
+    mkdir "$app/Contents/Resources/$locale.lproj"
+    for table in InfoPlist Localizable; do
+        /usr/bin/plutil -convert binary1 \
+            -o "$app/Contents/Resources/$locale.lproj/$table.strings" \
+            "$source_dir/Resources/$locale.lproj/$table.strings"
+    done
+done
+
+icon_metadata="$build/icon-metadata.plist"
+xcrun --sdk macosx actool --compile "$app/Contents/Resources" \
+    --app-icon SorekanaPreview --output-partial-info-plist "$icon_metadata" \
+    --platform macosx --minimum-deployment-target "$minimum_macos" \
+    --target-device mac --output-format human-readable-text --warnings --errors \
+    "$source_dir/Resources/SorekanaPreview.icon" >&2
+for key in CFBundleIconName CFBundleIconFile; do
+    value="$(/usr/bin/plutil -extract "$key" raw -expect string "$icon_metadata")"
+    /usr/bin/plutil -replace "$key" -string "$value" "$app/Contents/Info.plist"
+done
+rm "$icon_metadata"
+
+for menu_icon in SorekanaMenu SorekanaMenuSelected; do
+    menu_icon_source="$source_dir/Resources/Preview$menu_icon.png"
+    /usr/bin/sips -z 16 16 "$menu_icon_source" --out "$build/menu.png" >/dev/null
+    /usr/bin/sips -z 32 32 "$menu_icon_source" --out "$build/menu@2x.png" >/dev/null
+    /usr/bin/sips -s format tiff -s dpiWidth 72 -s dpiHeight 72 \
+        "$build/menu.png" --out "$build/menu.tiff" >/dev/null
+    /usr/bin/sips -s format tiff -s dpiWidth 144 -s dpiHeight 144 \
+        "$build/menu@2x.png" --out "$build/menu@2x.tiff" >/dev/null
+    /usr/bin/tiffutil -cathidpicheck "$build/menu.tiff" "$build/menu@2x.tiff" \
+        -out "$app/Contents/Resources/$menu_icon.tiff" >/dev/null
+done
+rm "$build/menu.png" "$build/menu@2x.png" "$build/menu.tiff" "$build/menu@2x.tiff"
+
+lexicon="$project/.local/dictionaries/ja-lexicon"
+if [ -d "$lexicon" ]; then
+    mkdir "$app/Contents/Resources/ja-lexicon"
+    cp "$lexicon/words.sqlite3" "$lexicon/NOTICE.txt" "$app/Contents/Resources/ja-lexicon/"
+fi
+
+sdk="$(xcrun --sdk macosx --show-sdk-path)"
+xcrun --sdk macosx swiftc -O -warnings-as-errors -sdk "$sdk" -target "arm64-apple-macos$minimum_macos" \
+    -module-cache-path "$package_root/.swift-module-cache" \
+    "$source_dir/Composition.swift" "$source_dir/Conversion.swift" "$source_dir/CandidateHistory.swift" "$source_dir/CandidatePanel.swift" \
+    "$source_dir/CandidateReports.swift" "$source_dir/CandidateReportWindow.swift" \
+    "$source_dir/InterfaceLanguage.swift" "$source_dir/SettingsWindow.swift" "$source_dir/main.swift" \
+    -o "$app/Contents/MacOS/$executable"
+/usr/bin/codesign --sign - --timestamp=none "$app"
+/usr/bin/codesign --verify --strict "$app"
+/usr/bin/ditto -c -k --norsrc --noextattr --noacl --keepParent "$app" "$zip"
+trap - EXIT HUP INT TERM
+
+printf '%s\n' "$app" "$zip"

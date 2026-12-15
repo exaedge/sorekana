@@ -1,0 +1,98 @@
+# Sorekana（それかな）
+
+[English README](README.en.md) · On-device Japanese input for Apple Silicon Macs.
+
+Sorekana（それかな）は、ExaEdgeが開発するApple Silicon搭載Mac向けの日本語IMEです。かな漢字変換を端末内で実行し、用意した対応モデルを切り替えられます。CLIとmacOSの入力ソースをソースコードから試せます。
+
+[CLIで試す](#起動) · [動作環境とモデルの準備](docs/models.md#requirements) · [今後の主な機能](ROADMAP.md)
+
+## 起動
+
+[対応環境と導入ガイド](docs/models.md)に従い、推論ランタイムと既定モデル `kanakanji-edge-33m` を用意する。リポジトリ直下で次の例を試せる。
+
+```sh
+printf '%s\n' 'へんかんのてすと' | python3 ime.py
+printf '%s\n' 'いいてんきです' | python3 ime.py --context '今日は'
+```
+
+既定モデルでは「へんかんのてすと」が「変換のテスト」になる。`--list-models` で対応モデルを確認できる。別のモデルを使う場合は、用意したモデルのIDを `--model` で指定する。
+
+## 導入構成
+
+Apple Silicon搭載Mac（arm64）のmacOS 27.2.1で、Python 3.14.10と `llama.cpp` の `llama-completion`（b12974）を使い、CLIとmacOS入力ソースの変換を確認した。入力ソースのビルドターゲットはmacOS 15.0。macOS 15.xでの動作は未検証。 [動作環境と取得先](docs/models.md#requirements)
+
+- 試用ZIPには、macOSの入力ソースと設定画面を提供する `Sorekana.app` が入る。アプリに同梱する `ime.py` がかな漢字変換を受け持ち、同じコードをCLIからも使える。
+- Python 3.14を推奨する。`llama.cpp` の `llama-completion` と同じ配布物のライブラリ、対応するGGUFモデルも別途用意する。Pythonが変換コードを実行し、ランタイムがモデルを読み込んでMac上で推論する。
+- 既定モデルは `kanakanji-edge-33m`。対応モデルは同じアプリとランタイムで切り替えられる。拡張候補用の辞書は任意で、試用ZIPをビルドするときに追加できる。 [ビルドと辞書の準備](#ビルドと合成入力での検証)
+
+[Macの入力ソースとして設定する](#自分のmacで使う場合)
+
+## macOS入力ソース
+
+[ビルドと実行に必要な環境](docs/models.md#requirements)を確認する。
+
+### ビルドと合成入力での検証
+
+リポジトリ直下で `sh macos/package.sh` を実行する。スクリプトが表示する場所に、アドホック署名済みの `Sorekana.app` と試用ZIPが生成される。拡張候補用の辞書を同梱するには、先に `python3 tools/build_ja_lexicon.py` を実行する。 ソースからのビルドにはプレビュー用アイコンが入る。 [辞書の配布条件](THIRD_PARTY_NOTICES.md#拡張候補用の辞書データ)
+
+ビルド後は `app` を実際のパスに置き換え、署名と変換動作を確認できる。
+
+```sh
+app="/path/to/Sorekana.app"
+codesign --verify --strict "$app"
+LOCAL_IME_ASSETS="$PWD/.local" "$app/Contents/MacOS/Sorekana" --self-test
+```
+
+### 自分のMacで使う場合
+
+1. Pythonを用意する。Python 3.14をインストールした場合は、入力ソースで使う実行ファイルを指定する。 [Pythonの指定方法](docs/models.md#python-runtime)
+2. [ランタイムとモデルの取得手順](docs/models.md#downloads-and-checksums)に従って、`~/Library/Application Support/Local-IME/runtime/` に `llama-completion` とその同梱ライブラリをまとめて配置し、`~/Library/Application Support/Local-IME/models/` に `kanakanji-edge-33m-Q8_0.gguf` を置く。CLI用のファイルも利用できる。リポジトリ直下の `.local/runtime/` と `.local/models/` にファイルがあり、Mac側の配置先が空なら、次のコマンドでコピーできる。
+
+   ```sh
+   assets="$HOME/Library/Application Support/Local-IME"
+   mkdir -p "$assets"
+   ditto "$PWD/.local/runtime" "$assets/runtime"
+   ditto "$PWD/.local/models" "$assets/models"
+   ```
+
+3. 署名・公証済みの `Sorekana.app` を `~/Library/Input Methods/` にコピーする。システム設定の「キーボード」→「テキスト入力」の「編集」→「＋」を開き、日本語の入力ソースからSorekanaまたは「それかな」を選んで追加する。一覧に表示されない場合は、再ログインして確認する。 [Appleの入力ソース設定](https://support.apple.com/ja-jp/guide/mac-help/mchl84525d76/27/mac/27)
+
+### 主な機能と設定
+
+入力ソースで `nan'nohito` と入力し、Spaceで「なんのひと」を「何の人」に変換し、Returnで確定できる。
+
+- Spaceで第1候補を表示し、もう一度押すと候補一覧が開く。拡張候補用の辞書を追加している場合は、辞書の候補も表示される。
+- 候補一覧の「文字種（→）」から、ひらがな、カタカナ、半角・全角の英字などを選べる。変換中にShift＋←／→を押すと変換範囲を調整できる。
+- 入力メニューの「それかな 設定…」でモデル、数字の幅、句読点を変更できる。対応モデルの追加方法は[モデル導入ガイド](docs/models.md)を参照。
+- 候補学習を有効にすると、選んで確定した候補が同じ文脈の変換で優先される。学習データは端末内に保存され、「学習履歴…」から候補ごとに削除できる。
+- 候補不足の報告案内を有効にすると、同じ入力欄・位置・文脈で同じ読みの変換を短時間に2回Escで取り消した後、3回目の変換で候補一覧に報告ボタンが出る。ボタンを押すと読みが端末内に下書きとして保存される。
+
+Sorekana設定の「表示言語」または「Display language」で「日本語」か「English」を選んで保存する。初期値は日本語。設定画面や候補欄のラベルが切り替わる。Englishを選んでも、日本語の入力・変換に同じモデルを使える。
+
+## Sorekana本体のライセンス
+
+Copyright 2026 ExaEdge. 自作のソースコード、ビルドスクリプト、公開文書、合成テストにはApache License 2.0を適用する。公式のアプリアイコンと入力メニュー用アイコンは適用対象外。 [LICENSE](LICENSE) · [適用範囲と第三者資材](THIRD_PARTY_NOTICES.md)
+
+## 既定モデルと実行環境のライセンス
+
+モデルと実行環境は利用者が別途取得する。取得先の固定版、SHA-256、モデルの選び方は導入ガイドを参照。 [モデル導入ガイド](docs/models.md) · [第三者資材とライセンス](THIRD_PARTY_NOTICES.md)
+
+- `kanakanji-edge-33m` の重みとモデル作者が追加した制御トークン3個は Apache-2.0。重みを再配布する場合はライセンス本文を添付し、改変箇所と該当する上流の表示を保持する。 [固定版モデルカード](https://huggingface.co/yuuki14202028/kanakanji-edge-33m/resolve/da588df2db17e5ab69316986823806ec5f911450/README.md) · [固定版LICENSE](https://huggingface.co/yuuki14202028/kanakanji-edge-33m/resolve/da588df2db17e5ab69316986823806ec5f911450/LICENSE) · [Apache-2.0の配布条件（第4条）](https://www.apache.org/licenses/LICENSE-2.0.html)
+- GGUFに内蔵される京都大学 `ku-nlp/gpt2-small-japanese-char` 由来の語彙とマージ規則は CC BY-SA 4.0。GGUFを再配布する場合は、重みの表示に加え、ku-nlpへの帰属、ライセンスへのリンク、改変した場合はその表示を含める。語彙やマージ規則の翻案を配布する場合は継承条項も適用される。 [モデルカード](https://huggingface.co/yuuki14202028/kanakanji-edge-33m?library=transformers#ライセンス) · [ku-nlp](https://huggingface.co/ku-nlp/gpt2-small-japanese-char) · [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/legalcode)
+- 学習データは `Miwa-Keita/zenz-v2.5-dataset`。データセットの配布元は、Wikipedia由来部分を CC BY-SA 4.0、llm-jp-corpus-v3の該当部分を ODC-BY および Common Crawl の利用規約と表示している。 [データセットカード](https://huggingface.co/datasets/Miwa-Keita/zenz-v2.5-dataset#ライセンス)
+- 動作確認に使った `llama.cpp` b12974（`72a780e6a`）の `LICENSE` は MIT で、取得した配布物の `LICENSE` と一致する。実行環境を同梱する場合はこの著作権表示・許諾文を含め、同梱対象の依存ライブラリと通知を配布物ごとに確認する。 [b12974のLICENSE](https://raw.githubusercontent.com/ggml-org/llama.cpp/b12974/LICENSE) · [b12974リリース](https://github.com/ggml-org/llama.cpp/releases/tag/b12974)
+
+## 変換の評価
+
+macOSの入力確定に関する回帰テストは、合成入力と模擬入力欄で実行する。
+
+```sh
+python3 tests/run_implicit_commit.py
+```
+
+`kanakanji-edge-33m` の第1候補とCLIの応答時間を、合成300件で計測する。
+
+```sh
+python3 -m unittest -q
+python3 tests/run_ja_conversion_cases.py --model kanakanji-edge-33m --output .local/ja-conversion-results.tsv
+```

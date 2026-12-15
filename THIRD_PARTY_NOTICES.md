@@ -1,0 +1,38 @@
+# Sorekanaの構成と第三者資材
+
+## Sorekana本体のライセンス
+
+Copyright 2026 ExaEdge. 自作のCLI・macOS実装、ビルドスクリプト、公開文書、合成テストは [Apache License 2.0](LICENSE) の適用対象とする。モデル、辞書、実行環境などの第三者資材には、それぞれの配布元が定めた条件が適用される。
+
+このリポジトリに含まれるプレビュー用アイコンには Apache-2.0 を適用する。公式のアプリアイコンと入力メニュー用アイコンは適用対象外で、このリポジトリには含まれない。
+
+## Sorekanaの実装
+
+| ファイル | 内容 |
+| --- | --- |
+| `ime.py` | コマンドライン、変換セッション、モデルごとの入出力、外部ランタイムの呼び出し、辞書候補の検索。 |
+| `macos/*.swift` | 入力ソース、ローマ字と記号の処理、変換範囲・候補・設定のUI、端末内の候補学習と報告下書き。 |
+| `macos/package.sh`、`macos/Info.plist`、`macos/Resources/` | ビルド手順、アプリのメタデータ・翻訳、プレビュー用のアプリ・入力メニューアイコン。 |
+| `tools/build_ja_lexicon.py` | Sorekana用の辞書生成スクリプト。データの出典と条件は次節を参照。 |
+| `test_ime.py`、`tests/` | 単体テストと合成の変換評価データ。 |
+
+## 拡張候補用の辞書データ
+
+辞書の出典、ライセンス、加工内容は、生成時に添付される `NOTICE.txt` を参照。辞書を同梱・再配布する場合は、`words.sqlite3` と `NOTICE.txt` を一緒に配布する。
+
+## 利用者が別途用意する資材
+
+| 資材 | 利用方法と上流の条件 |
+| --- | --- |
+| `llama.cpp` | `llama-completion` を別プロセスで実行する。動作確認に使った b12974 の上流ライセンスは MIT。 [b12974のLICENSE](https://raw.githubusercontent.com/ggml-org/llama.cpp/b12974/LICENSE) · [動作確認済みの配布版](https://github.com/ggml-org/llama.cpp/releases/tag/b12974) |
+| Python 3 | インストール済みのPythonと標準ライブラリを利用する。上流のライセンスはPSF License Agreementと同梱する構成要素ごとの条件。 [Pythonのライセンス](https://docs.python.org/3/license.html) |
+| macOSのシステムライブラリ・フレームワーク | OSのInputMethodKit、AppKit、Carbon、Foundation、CryptoKit、UniformTypeIdentifiers、Darwin、SQLite3を使う。SQLite本体は上流でパブリックドメイン。 [InputMethodKit](https://developer.apple.com/documentation/inputmethodkit) · [SQLiteの著作権方針](https://www.sqlite.org/copyright.html) |
+| `kanakanji-edge-33m` | 既定モデル。重みとモデル作者が追加した制御トークンは Apache-2.0。GGUF内の語彙・マージ規則は京都大学 黒橋研究室の `ku-nlp/gpt2-small-japanese-char` 由来で CC BY-SA 4.0。 [固定版モデルカード](https://huggingface.co/yuuki14202028/kanakanji-edge-33m/blob/da588df2db17e5ab69316986823806ec5f911450/README.md) · [トークナイザの上流](https://huggingface.co/ku-nlp/gpt2-small-japanese-char) |
+
+ソースや現行の試用ZIPからSorekanaを使う場合、モデル・推論ランタイム・Pythonを別途用意する。jinenシリーズの一部も試せる。 [配置と確認手順](docs/models.md)
+
+## モデル・ランタイムを配布物に入れる場合
+
+- `kanakanji-edge-33m` のGGUFには、重みの配布元とApache-2.0本文、同梱の語彙・マージ規則にはku-nlpへの帰属とCC BY-SA 4.0の表示を添付する。改変版を配布するときは変更を明示し、該当する上流の通知を保持する。語彙・マージ規則の翻案を配布する場合は継承条件も確認する。 [固定版LICENSE](https://huggingface.co/yuuki14202028/kanakanji-edge-33m/blob/da588df2db17e5ab69316986823806ec5f911450/LICENSE) · [Apache-2.0 第4条](https://www.apache.org/licenses/LICENSE-2.0#redistribution) · [CC BY-SA 4.0 第3条](https://creativecommons.org/licenses/by-sa/4.0/legalcode#s3)
+- CC BY-SA 4.0の対象物を配布する際は、提供された著作権・帰属・免責・原典の表示と、既存の変更表示を保持する。変更した場合はその内容も明示する。翻案を公開する場合の継承条件と、配布先の規約・技術的保護手段が受領者の権利行使を制限しないかも確認する。 [CC BY-SA 4.0 第2・3条](https://creativecommons.org/licenses/by-sa/4.0/legalcode#s3)
+- `llama-completion` と同梱ライブラリを再配布する場合は、配布する版のライセンス本文と著作権表示を保持する。配布するバイナリ・ライブラリに静的に組み込まれたコードや、ヘッダ由来のコードも通知の確認対象に含める。 [b12974のLICENSE](https://raw.githubusercontent.com/ggml-org/llama.cpp/b12974/LICENSE) · [b12974のビルド定義](https://raw.githubusercontent.com/ggml-org/llama.cpp/b12974/common/CMakeLists.txt)

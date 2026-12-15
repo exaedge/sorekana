@@ -1,0 +1,779 @@
+import Foundation
+import SQLite3
+
+enum KeyboardSymbol {
+    static func fullwidth(_ character: Character) -> Character? {
+        guard character.unicodeScalars.count == 1, let value = character.unicodeScalars.first?.value else { return nil }
+        switch value {
+        case 0x2F, 0xFF65:
+            return "・"
+        case 0x5B, 0xFF62:
+            return "「"
+        case 0x5D, 0xFF63:
+            return "」"
+        case 0x21...0x2F, 0x3A...0x40, 0x5B...0x60, 0x7B...0x7E:
+            return Unicode.Scalar(value + 0xFEE0).map(Character.init)
+        case 0xFF01...0xFF0F, 0xFF1A...0xFF20, 0xFF3B...0xFF40, 0xFF5B...0xFF5E, 0x3001, 0x3002,
+             0x300C...0x300F, 0x301C, 0x30FB:
+            return character
+        default:
+            return nil
+        }
+    }
+
+    static func candidates(for symbols: String) -> [String]? {
+        let halfwidth = String(symbols.map { character in
+            if character == "「" { return "[" }
+            if character == "」" { return "]" }
+            if character == "・" { return "/" }
+            guard character.unicodeScalars.count == 1, let value = character.unicodeScalars.first?.value,
+                  (0xFF01...0xFF5E).contains(value), let narrow = Unicode.Scalar(value - 0xFEE0) else { return character }
+            return Character(narrow)
+        })
+        guard halfwidth != symbols else { return nil }
+        let substitutions = [
+            ["「": "『", "」": "』"], ["「": "［", "」": "］"], ["「": "｢", "」": "｣"],
+            ["＜": "〈", "＞": "〉"], ["＜": "《", "＞": "》"], ["・": "／"], ["～": "〜"],
+        ] as [[Character: Character]]
+        var seen: Set<String> = [symbols, halfwidth]
+        let alternatives = substitutions.map { forms in
+            String(symbols.map { forms[$0] ?? $0 })
+        }
+        return [symbols, halfwidth] + alternatives.filter { seen.insert($0).inserted }
+    }
+}
+
+struct LiteralCandidate: Equatable {
+    let text: String
+    let prefix: String
+}
+
+struct ConversionRequest: Equatable {
+    let id = UUID()
+    let prefix: String
+    let reading: String
+    var context = ""
+    var localCandidates: [String]?
+    var latin: LiteralCandidate?
+    var punctuation = PunctuationPreferences()
+    var alternateReading: String? = nil
+    var preeditKeys: String? = nil
+
+    var modelReading: String { String(reading.map(PunctuationPreferences().glyph)) }
+    var alternateModelReading: String? { alternateReading.map { String($0.map(PunctuationPreferences().glyph)) } }
+}
+
+enum NumberWidth: String {
+    case halfwidth, fullwidth
+
+    static func digitValue(_ character: Character) -> UInt32? {
+        guard character.unicodeScalars.count == 1, let value = character.unicodeScalars.first?.value else { return nil }
+        switch value {
+        case 0x30...0x39: return value - 0x30
+        case 0xFF10...0xFF19: return value - 0xFF10
+        default: return nil
+        }
+    }
+
+    func format(_ digit: UInt32) -> Character {
+        Character(Unicode.Scalar((self == .halfwidth ? 0x30 : 0xFF10) + digit)!)
+    }
+
+    func candidates(for digits: [UInt32]) -> [String] {
+        let other: Self = self == .halfwidth ? .fullwidth : .halfwidth
+        var result = [String(digits.map(format)), String(digits.map(other.format))]
+        let kanji = Array("〇一二三四五六七八九")
+        let positional = String(digits.map { kanji[Int($0)] })
+        let significant = Array(digits.drop(while: { $0 == 0 }))
+        let largeUnits = ["", "万", "億", "兆", "京", "垓", "秭", "穣", "溝", "澗", "正", "載", "極", "恒河沙", "阿僧祇", "那由他", "不可思議", "無量大数"]
+        let smallUnits = ["", "十", "百", "千"]
+        if significant.isEmpty {
+            result.append("零")
+        } else if significant.count <= 4 * largeUnits.count {
+            let leastFirst = Array(significant.reversed())
+            var groups: [String] = []
+            for offset in stride(from: 0, to: leastFirst.count, by: 4) {
+                let group = leastFirst.dropFirst(offset).prefix(4).enumerated().reversed().compactMap { power, digit -> String? in
+                    guard digit != 0 else { return nil }
+                    let coefficient = digit == 1 && power > 0 ? "" : String(kanji[Int(digit)])
+                    return coefficient + smallUnits[power]
+                }.joined()
+                if !group.isEmpty { groups.append(group + largeUnits[offset / 4]) }
+            }
+            result.append(groups.reversed().joined())
+        }
+        if !result.contains(positional) { result.append(positional) }
+        return result
+    }
+}
+
+enum PunctuationStyle: String, CaseIterable {
+    case japanese, halfwidth, fullwidth
+
+    var period: Character {
+        switch self {
+        case .japanese: return "。"
+        case .halfwidth: return "."
+        case .fullwidth: return "．"
+        }
+    }
+
+    var comma: Character {
+        switch self {
+        case .japanese: return "、"
+        case .halfwidth: return ","
+        case .fullwidth: return "，"
+        }
+    }
+}
+
+struct PunctuationPreferences: Equatable {
+    private static let periods = "。.．｡"
+    private static let commas = "、,，､"
+    var period: PunctuationStyle = .japanese
+    var comma: PunctuationStyle = .japanese
+
+    func glyph(for character: Character) -> Character {
+        if Self.periods.contains(character) { return period.period }
+        if Self.commas.contains(character) { return comma.comma }
+        return character
+    }
+
+    static func includes(_ character: Character) -> Bool {
+        periods.contains(character) || commas.contains(character)
+    }
+}
+
+struct Composition {
+    private struct Part {
+        var reading: String
+        var chosen: String? = nil
+        var learnedChoice: CandidateSelection? = nil
+        var text: String { chosen ?? reading }
+    }
+
+    private struct ConversionRanges {
+        let original: ConversionRequest
+        var parts: [Part]
+        var active = 0
+
+        var before: String { parts.prefix(active).map(\.text).joined() }
+        var after: String { parts.dropFirst(active + 1).map(\.text).joined() }
+    }
+
+    private var textPrefix = ""
+    private var roman = ""
+    private var learnedSecondNReuse: Bool?
+    private var manualSecondNReuse: Bool?
+    private var trailingSymbols = ""
+    private(set) var request: ConversionRequest?
+    private(set) var displayedRequest: ConversionRequest?
+    private var ordinaryCandidates: [String] = []
+    private var alternateCandidate: String?
+    private var characterForms: [LiteralCandidate] = []
+    private(set) var showingCharacterForms = false
+    private var ordinarySelection = 0
+    private(set) var selection = 0
+    private(set) var commitWhenReady = false
+    private(set) var learnOnDeferredCommit = false
+    private(set) var requestedIndex: Int?
+    private var pendingMovement = 0
+    private var choseCandidate = false
+    private var ranges: ConversionRanges?
+
+    var hasConversionRanges: Bool { ranges != nil }
+    var candidates: [String] { showingCharacterForms ? characterForms.map(\.text) : ordinaryCandidates }
+    var hasCharacterForms: Bool {
+        displayedRequest.map { $0.localCandidates == nil || $0.latin != nil } ?? false
+    }
+    var candidate: String? { candidates.isEmpty ? nil : candidates[selection] }
+    private var activeChoice: CandidateSelection? {
+        guard choseCandidate, !showingCharacterForms, let candidate, let displayedRequest else { return nil }
+        let primary = displayedRequest.reading
+        var reading = primary
+        if let alternate = displayedRequest.alternateReading, displayedRequest.preeditKeys != nil {
+            if candidate == alternate || candidate == Self.katakana(alternate) {
+                reading = alternate
+            } else if candidate != primary, candidate != Self.katakana(primary) {
+                reading = ReadingLexicon.shared?.reading(of: candidate, among: [Self.katakana(primary), Self.katakana(alternate)])
+                    .map { $0 == Self.katakana(alternate) ? alternate : primary }
+                    ?? (candidate == alternateCandidate ? alternate : primary)
+            }
+        }
+        guard let entry = CandidateHistory.candidate(candidate, for: displayedRequest, reading: reading) else { return nil }
+        return CandidateSelection(candidate: entry, context: displayedRequest.context, preeditKeys: displayedRequest.preeditKeys)
+    }
+    var choicesToLearn: [CandidateSelection] {
+        if let ranges {
+            return ranges.parts.enumerated().compactMap { index, part in
+                index == ranges.active ? activeChoice : part.learnedChoice
+            }
+        }
+        return activeChoice.map { [$0] } ?? []
+    }
+    var displayedPrefix: String {
+        guard let request = displayedRequest else { return "" }
+        if showingCharacterForms { return characterForms[selection].prefix }
+        if let latin = request.latin, candidate == latin.text { return latin.prefix }
+        return request.prefix
+    }
+    var markedText: String {
+        if let ranges {
+            return ranges.original.prefix + ranges.before + (candidate ?? ranges.parts[ranges.active].text)
+                + ranges.after + trailingSymbols
+        }
+        if let candidate { return displayedPrefix + candidate + trailingSymbols }
+        return textPrefix + readingFromRomaji(finalize: false) + trailingSymbols
+    }
+    var activeSelection: NSRange? {
+        guard let ranges else { return nil }
+        let activeText = candidate ?? ranges.parts[ranges.active].text
+        return NSRange(location: ranges.original.prefix.utf16.count + ranges.before.utf16.count,
+                       length: activeText.utf16.count)
+    }
+    var conversionClauses: [NSRange] {
+        guard let ranges else { return [] }
+        var location = ranges.original.prefix.utf16.count
+        return ranges.parts.enumerated().map { index, part in
+            let length = (index == ranges.active ? (candidate ?? part.text) : part.text).utf16.count
+            defer { location += length }
+            return NSRange(location: location, length: length)
+        }
+    }
+    var activeConversionSegment: (number: Int, count: Int, reading: String)? {
+        guard let ranges else { return nil }
+        return (ranges.active + 1, ranges.parts.count, ranges.parts[ranges.active].reading)
+    }
+    var isEmpty: Bool { textPrefix.isEmpty && roman.isEmpty && trailingSymbols.isEmpty }
+    var acceptsApostrophe: Bool { roman.last == "n" }
+
+    private func readingFromRomaji(finalize: Bool) -> String {
+        return Romaji.kana(roman, finalize: finalize, reuseSecondN: manualSecondNReuse ?? learnedSecondNReuse ?? false)
+    }
+
+    private mutating func updateLearnedReading(_ learnedReading: (String) -> String?) {
+        learnedSecondNReuse = nil
+        guard manualSecondNReuse == nil, textPrefix.isEmpty, roman.contains("nn"), roman.utf8.count <= 32,
+              let learned = learnedReading(roman) else { return }
+        let usual = Romaji.kana(roman, finalize: false)
+        let alternate = Romaji.kana(roman, finalize: false, reuseSecondN: true)
+        guard usual != alternate, !usual.contains(where: Self.isASCIILetter),
+              !alternate.contains(where: Self.isASCIILetter), learned == usual || learned == alternate else { return }
+        learnedSecondNReuse = learned == alternate
+    }
+
+    mutating func togglePreeditReading() -> Bool {
+        guard request == nil, displayedRequest == nil, roman.contains("nn") else { return false }
+        let usual = Romaji.kana(roman, finalize: false)
+        let alternate = Romaji.kana(roman, finalize: false, reuseSecondN: true)
+        guard usual != alternate, !usual.contains(where: Self.isASCIILetter),
+              !alternate.contains(where: Self.isASCIILetter) else { return false }
+        manualSecondNReuse = readingFromRomaji(finalize: false) == usual
+        return true
+    }
+
+    private mutating func resetReadingPreference() {
+        learnedSecondNReuse = nil
+        manualSecondNReuse = nil
+    }
+
+    mutating func append(_ character: Character, learnedReading: (String) -> String? = { _ in nil }) -> Bool {
+        guard textPrefix.count + roman.utf8.count + trailingSymbols.count < 512 else { return false }
+        if !trailingSymbols.isEmpty {
+            textPrefix += readingFromRomaji(finalize: true) + trailingSymbols
+            roman = ""
+            resetReadingPreference()
+            trailingSymbols = ""
+        }
+        roman.append(character)
+        updateLearnedReading(learnedReading)
+        resetPending()
+        return true
+    }
+
+    mutating func appendPunctuation(_ character: Character, preferences: PunctuationPreferences = .init()) -> Bool {
+        guard PunctuationPreferences.includes(character) else { return false }
+        return appendLiteral(String(preferences.glyph(for: character)))
+    }
+
+    mutating func appendLiteral(_ text: String) -> Bool {
+        guard textPrefix.count + roman.utf8.count + trailingSymbols.count < 512 else { return false }
+        textPrefix += readingFromRomaji(finalize: true) + trailingSymbols + text
+        roman = ""
+        resetReadingPreference()
+        trailingSymbols = ""
+        resetPending()
+        return true
+    }
+
+    mutating func appendTrailingSymbol(_ punctuation: Character) -> Bool {
+        guard textPrefix.count + roman.utf8.count + trailingSymbols.count < 512 else { return false }
+        trailingSymbols.append(punctuation)
+        return true
+    }
+
+    mutating func backspace() {
+        if !trailingSymbols.isEmpty {
+            trailingSymbols.removeLast()
+            if ranges == nil { resetPending() }
+            return
+        }
+        if displayedRequest != nil || ranges != nil {
+            _ = cancelConversion()
+        }
+        resetPending()
+        guard !isEmpty else { return }
+        var text = markedText
+        text.removeLast()
+        let suffix = text.reversed().prefix { character in
+            character.asciiValue.map { (97...122).contains($0) || $0 == 39 || $0 == 45 } ?? false
+        }
+        roman = String(suffix.reversed())
+        textPrefix = String(text.dropLast(suffix.count))
+        resetReadingPreference()
+    }
+
+    @discardableResult
+    mutating func cancelConversion() -> Bool {
+        guard let active = ranges?.original ?? displayedRequest ?? request else { return false }
+        let ending = trailingSymbols
+        var restored = Composition()
+        if active.alternateReading != nil {
+            restored.textPrefix = textPrefix
+            restored.roman = roman
+            restored.learnedSecondNReuse = learnedSecondNReuse
+            restored.manualSecondNReuse = manualSecondNReuse
+        } else {
+            restored.textPrefix = active.prefix + active.reading
+        }
+        restored.trailingSymbols = ending
+        self = restored
+        return true
+    }
+
+    mutating func beginConversion(numberWidth: NumberWidth = .halfwidth, punctuation: PunctuationPreferences = .init(),
+                                  context: () -> String? = { "" }) -> ConversionRequest? {
+        guard !isEmpty, request == nil, candidate == nil else { return nil }
+        let kana = readingFromRomaji(finalize: true)
+        let text = textPrefix + kana
+        if text.isEmpty, let forms = KeyboardSymbol.candidates(for: trailingSymbols) {
+            let next = ConversionRequest(prefix: "", reading: trailingSymbols, localCandidates: forms)
+            textPrefix = trailingSymbols
+            trailingSymbols = ""
+            request = next
+            return next
+        }
+        let digits = text.reversed().prefix { NumberWidth.digitValue($0) != nil }
+        if !digits.isEmpty {
+            let values = digits.reversed().compactMap(NumberWidth.digitValue)
+            let next = ConversionRequest(prefix: String(text.dropLast(digits.count)),
+                                         reading: String(digits.reversed()), localCandidates: numberWidth.candidates(for: values))
+            request = next
+            return next
+        }
+        let asciiPrefix = textPrefix.reversed().prefix(while: Self.isASCIILetter)
+        let typedLatin = String(asciiPrefix.reversed()) + roman
+        let latin = typedLatin.contains(where: Self.isASCIILetter)
+            ? LiteralCandidate(text: typedLatin, prefix: String(textPrefix.dropLast(asciiPrefix.count))) : nil
+        if let latin, kana.contains(where: Self.isASCIILetter) || (roman.isEmpty && !asciiPrefix.isEmpty) {
+            let local = ConversionRequest(prefix: latin.prefix, reading: String(text.dropFirst(latin.prefix.count)),
+                                          localCandidates: [latin.text], latin: latin)
+            request = local
+            return local
+        }
+        let suffix = text.reversed().prefix { character in
+            PunctuationPreferences.includes(character) || character.unicodeScalars.allSatisfy {
+                (0x3041...0x3096).contains($0.value) || $0.value == 0x30FC
+            }
+        }
+        guard (1...128).contains(suffix.count) else { return nil }
+        let prefix = String(text.dropLast(suffix.count))
+        let context = context()
+        let left = String(String.UnicodeScalarView(((context ?? "") + prefix).unicodeScalars.suffix(64)))
+        let reading = String(suffix.reversed())
+        var alternateReading: String?
+        if roman.contains("nn") {
+            let usual = Romaji.kana(roman, finalize: true)
+            let alternate = kana == usual ? Romaji.kana(roman, finalize: true, reuseSecondN: true) : usual
+            if alternate != kana {
+                let other = (textPrefix + alternate).dropFirst(prefix.count)
+                if (1...128).contains(other.count) { alternateReading = String(other) }
+            }
+        }
+        let preeditKeys: String? = if let alternateReading, context != nil, textPrefix.isEmpty, roman.utf8.count <= 32,
+                                      CandidateHistory.canLearn(reading), CandidateHistory.canLearn(alternateReading) {
+            roman
+        } else {
+            nil
+        }
+        let next = ConversionRequest(prefix: prefix, reading: reading, context: left,
+                                     localCandidates: Self.literalPunctuationCandidates(for: reading), latin: latin,
+                                     punctuation: punctuation, alternateReading: alternateReading, preeditKeys: preeditKeys)
+        request = next
+        return next
+    }
+
+    mutating func resizeConversionRange(by offset: Int) -> ConversionRequest? {
+        guard let original = ranges?.original ?? displayedRequest ?? request, original.localCandidates == nil else { return nil }
+        var layout = ranges ?? ConversionRanges(original: original, parts: [Part(reading: original.reading)])
+        let active = layout.active
+        let adjacent = active + 1
+        var reading = layout.parts[active].reading
+        if offset < 0 {
+            guard reading.count > 1 else { return nil }
+            let moved = String(reading.removeLast())
+            if layout.parts.indices.contains(adjacent) {
+                layout.parts[adjacent] = Part(reading: moved + layout.parts[adjacent].reading)
+            } else {
+                layout.parts.append(Part(reading: moved))
+            }
+        } else {
+            guard layout.parts.indices.contains(adjacent) else { return nil }
+            var remainder = layout.parts[adjacent].reading
+            reading.append(remainder.removeFirst())
+            if remainder.isEmpty {
+                layout.parts.remove(at: adjacent)
+            } else {
+                layout.parts[adjacent] = Part(reading: remainder)
+            }
+        }
+        layout.parts[active] = Part(reading: reading)
+        return beginRangeConversion(layout)
+    }
+
+    mutating func moveConversionFocus(by offset: Int) -> ConversionRequest? {
+        guard var layout = ranges, layout.parts.indices.contains(layout.active + offset) else { return nil }
+        if let candidate {
+            layout.parts[layout.active].chosen = candidate
+            layout.parts[layout.active].learnedChoice = activeChoice
+        }
+        layout.active += offset
+        return beginRangeConversion(layout)
+    }
+
+    private mutating func beginRangeConversion(_ layout: ConversionRanges) -> ConversionRequest {
+        ranges = layout
+        resetPending()
+        displayedRequest = nil
+        ordinaryCandidates = []
+        characterForms = []
+        showingCharacterForms = false
+        ordinarySelection = 0
+        selection = 0
+        choseCandidate = false
+
+        let context = String(String.UnicodeScalarView((layout.original.context + layout.before).unicodeScalars.suffix(64)))
+        let reading = layout.parts[layout.active].reading
+        let next = ConversionRequest(prefix: layout.original.prefix + layout.before, reading: reading, context: context,
+                                     localCandidates: Self.literalPunctuationCandidates(for: reading),
+                                     punctuation: layout.original.punctuation)
+        request = next
+        return next
+    }
+
+    private static func isASCIILetter(_ character: Character) -> Bool {
+        character.asciiValue.map { (65...90).contains($0) || (97...122).contains($0) } ?? false
+    }
+
+    private static func literalPunctuationCandidates(for reading: String) -> [String]? {
+        guard reading.allSatisfy(PunctuationPreferences.includes) else { return nil }
+        let alternatives = PunctuationStyle.allCases.map { style in
+            String(reading.map(PunctuationPreferences(period: style, comma: style).glyph))
+        }
+        let periods = String(reading.map(PunctuationPreferences().glyph))
+        let ellipsis = periods == "。。" ? ["‥"] : periods == "。。。" ? ["…"] : []
+        return [reading] + alternatives.filter { $0 != reading } + ellipsis
+    }
+
+    private static func applyingPunctuation(_ preferences: PunctuationPreferences, to candidate: String, reading: String) -> String {
+        let ending = reading.reversed().prefix(while: PunctuationPreferences.includes)
+        let generatedEnding = ending.isEmpty ? 0 : candidate.reversed().prefix(while: PunctuationPreferences.includes).count
+        let body = candidate.dropLast(generatedEnding).map { character in
+            "。、".contains(character) ? preferences.glyph(for: character) : character
+        }
+        return String(body) + String(ending.reversed().map(preferences.glyph))
+    }
+
+    mutating func finishConversion(_ completed: ConversionRequest, candidates results: [String],
+                                   alternateCandidate: String? = nil) -> Bool {
+        guard request == completed else { return false }
+        request = nil
+        guard !results.isEmpty || ranges != nil else {
+            pendingMovement = 0
+            return true
+        }
+        displayedRequest = completed
+        self.alternateCandidate = alternateCandidate
+        var seen: Set<String> = []
+        let defaults = completed.localCandidates == nil ? [completed.reading, Self.katakana(completed.reading)] : []
+        let latin = completed.latin.map { [$0.text] } ?? []
+        let activePart = ranges.map { $0.parts[$0.active] }
+        let chosen = activePart?.chosen
+        var converted = results
+        if completed.localCandidates == nil, completed.reading.contains(where: PunctuationPreferences.includes),
+           let first = results.first {
+            converted = results.map { Self.applyingPunctuation(completed.punctuation, to: $0, reading: completed.reading) }
+            let forms = PunctuationStyle.allCases.map { style in
+                Self.applyingPunctuation(.init(period: style, comma: style), to: first, reading: completed.reading)
+            }
+            converted.insert(contentsOf: forms, at: 1)
+        }
+        let alternateKana = completed.preeditKeys == nil ? [] : (completed.alternateReading.map { [$0] } ?? [])
+        ordinaryCandidates = (converted + defaults + latin + (chosen.map { [$0] } ?? []) + alternateKana)
+            .filter { seen.insert($0).inserted }
+        if let chosen, let index = candidates.firstIndex(of: chosen) {
+            selection = index
+            choseCandidate = activePart?.learnedChoice != nil
+        }
+        _ = moveCandidate(by: pendingMovement % candidates.count)
+        pendingMovement = 0
+        return true
+    }
+
+    private static func katakana(_ reading: String) -> String {
+        String(String.UnicodeScalarView(reading.unicodeScalars.map { scalar in
+            (0x3041...0x3096).contains(scalar.value) ? Unicode.Scalar(scalar.value + 0x60) ?? scalar : scalar
+        }))
+    }
+
+    private static func characterForms(for request: ConversionRequest) -> [LiteralCandidate] {
+        var forms: [LiteralCandidate] = []
+        if request.localCandidates == nil {
+            let katakana = katakana(request.reading)
+            let kana = [request.reading, katakana, katakana.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? katakana]
+            forms += kana.map { LiteralCandidate(text: $0, prefix: request.prefix) }
+        }
+        if let latin = request.latin {
+            let lower = latin.text.lowercased()
+            let upper = latin.text.uppercased()
+            let capitalized = lower.prefix(1).uppercased() + lower.dropFirst()
+            let halfwidth = [latin.text, lower, upper, capitalized]
+            let fullwidth = halfwidth.compactMap { $0.applyingTransform(.fullwidthToHalfwidth, reverse: true) }
+            forms += (halfwidth + fullwidth).map { LiteralCandidate(text: $0, prefix: latin.prefix) }
+        }
+        var seen: Set<String> = []
+        return forms.filter { seen.insert($0.prefix + $0.text).inserted }
+    }
+
+    mutating func setCharacterForms(_ show: Bool) -> Bool {
+        guard let request = displayedRequest, hasCharacterForms, showingCharacterForms != show else { return false }
+        if show {
+            if characterForms.isEmpty { characterForms = Self.characterForms(for: request) }
+            ordinarySelection = selection
+        }
+        showingCharacterForms = show
+        selection = show ? 0 : ordinarySelection
+        return true
+    }
+
+    mutating func addAlternatives(_ results: [String], for completed: ConversionRequest) -> Bool {
+        guard displayedRequest == completed else { return false }
+        var seen = Set(ordinaryCandidates)
+        let converted = completed.reading.contains(where: PunctuationPreferences.includes)
+            ? results.map { Self.applyingPunctuation(completed.punctuation, to: $0, reading: completed.reading) } : results
+        let newCandidates = converted.filter { seen.insert($0).inserted }
+        ordinaryCandidates.append(contentsOf: newCandidates)
+        return !newCandidates.isEmpty
+    }
+
+    private mutating func resetPending() {
+        request = nil
+        commitWhenReady = false
+        learnOnDeferredCommit = false
+        requestedIndex = nil
+        pendingMovement = 0
+    }
+
+    mutating func deferMovement(by offset: Int) -> Bool {
+        guard request != nil else { return false }
+        pendingMovement += offset
+        return true
+    }
+
+    mutating func deferCommit(at index: Int? = nil, learning: Bool = false) -> Bool {
+        guard request != nil else { return false }
+        commitWhenReady = true
+        learnOnDeferredCommit = learning
+        requestedIndex = index
+        return true
+    }
+
+    mutating func resolveNumber() -> Bool {
+        guard let index = requestedIndex else { return false }
+        resetPending()
+        return selectCandidate(at: index)
+    }
+
+    mutating func selectCandidate(_ text: String) -> Bool {
+        guard let index = candidates.firstIndex(of: text) else { return false }
+        return selectCandidate(at: index)
+    }
+
+    mutating func selectCandidate(at index: Int) -> Bool {
+        guard candidates.indices.contains(index) else { return false }
+        selection = index
+        if !showingCharacterForms { choseCandidate = true }
+        return true
+    }
+
+    mutating func moveCandidate(by offset: Int) -> String? {
+        guard !candidates.isEmpty else { return nil }
+        let next = (selection + offset + candidates.count) % candidates.count
+        if !showingCharacterForms, next != selection { choseCandidate = true }
+        selection = next
+        return candidate
+    }
+
+    mutating func commit() -> String {
+        let text = candidate == nil && ranges == nil ? textPrefix + readingFromRomaji(finalize: true) + trailingSymbols : markedText
+        self = Composition()
+        return text
+    }
+
+    mutating func cancel() {
+        self = Composition()
+    }
+}
+
+private final class ReadingLexicon {
+    static let shared = Bundle.main.url(forResource: "words", withExtension: "sqlite3", subdirectory: "ja-lexicon")
+        .flatMap(ReadingLexicon.init)
+
+    private let connection: OpaquePointer
+
+    private init?(_ url: URL) {
+        var database: OpaquePointer?
+        guard sqlite3_open_v2(url.path, &database, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK,
+              let database else {
+            sqlite3_close(database)
+            return nil
+        }
+        connection = database
+    }
+
+    deinit { sqlite3_close(connection) }
+
+    func reading(of candidate: String, among readings: [String]) -> String? {
+        let sql = "SELECT reading, candidates FROM words WHERE reading IN (?, ?)"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(connection, sql, -1, &statement, nil) == SQLITE_OK else { return nil }
+        defer { sqlite3_finalize(statement) }
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        for (index, reading) in readings.enumerated() {
+            guard sqlite3_bind_text(statement, Int32(index + 1), reading, -1, transient) == SQLITE_OK else { return nil }
+        }
+        var match: String?
+        var status = sqlite3_step(statement)
+        while status == SQLITE_ROW {
+            if let text = sqlite3_column_text(statement, 1),
+               String(cString: text).split(separator: "\n").contains(where: { $0 == candidate }),
+               let reading = sqlite3_column_text(statement, 0) {
+                guard match == nil else { return nil }
+                match = String(cString: reading)
+            }
+            status = sqlite3_step(statement)
+        }
+        return status == SQLITE_DONE ? match : nil
+    }
+}
+
+enum Romaji {
+    private static let syllables = [
+        "a": "あ", "i": "い", "u": "う", "e": "え", "o": "お",
+        "ka": "か", "ki": "き", "ku": "く", "ke": "け", "ko": "こ",
+        "sa": "さ", "shi": "し", "si": "し", "su": "す", "se": "せ", "so": "そ",
+        "ta": "た", "chi": "ち", "ti": "ち", "tsu": "つ", "tu": "つ", "te": "て", "to": "と",
+        "na": "な", "ni": "に", "nu": "ぬ", "ne": "ね", "no": "の",
+        "ha": "は", "hi": "ひ", "fu": "ふ", "hu": "ふ", "he": "へ", "ho": "ほ",
+        "ma": "ま", "mi": "み", "mu": "む", "me": "め", "mo": "も",
+        "ya": "や", "yu": "ゆ", "ye": "いぇ", "yo": "よ",
+        "ra": "ら", "ri": "り", "ru": "る", "re": "れ", "ro": "ろ",
+        "wa": "わ", "wi": "うぃ", "wu": "う", "we": "うぇ", "wo": "を",
+        "wha": "うぁ", "whi": "うぃ", "whu": "う", "whe": "うぇ", "who": "うぉ",
+        "ga": "が", "gi": "ぎ", "gu": "ぐ", "ge": "げ", "go": "ご",
+        "za": "ざ", "ji": "じ", "zi": "じ", "zu": "ず", "ze": "ぜ", "zo": "ぞ",
+        "da": "だ", "di": "ぢ", "du": "づ", "de": "で", "do": "ど",
+        "ba": "ば", "bi": "び", "bu": "ぶ", "be": "べ", "bo": "ぼ",
+        "pa": "ぱ", "pi": "ぴ", "pu": "ぷ", "pe": "ぺ", "po": "ぽ",
+        "kya": "きゃ", "kyi": "きぃ", "kyu": "きゅ", "kye": "きぇ", "kyo": "きょ",
+        "gya": "ぎゃ", "gyi": "ぎぃ", "gyu": "ぎゅ", "gye": "ぎぇ", "gyo": "ぎょ",
+        "sha": "しゃ", "shu": "しゅ", "she": "しぇ", "sho": "しょ",
+        "sya": "しゃ", "syi": "しぃ", "syu": "しゅ", "sye": "しぇ", "syo": "しょ",
+        "ja": "じゃ", "ju": "じゅ", "je": "じぇ", "jo": "じょ",
+        "jya": "じゃ", "jyi": "じぃ", "jyu": "じゅ", "jye": "じぇ", "jyo": "じょ",
+        "zya": "じゃ", "zyi": "じぃ", "zyu": "じゅ", "zye": "じぇ", "zyo": "じょ",
+        "cha": "ちゃ", "chu": "ちゅ", "che": "ちぇ", "cho": "ちょ",
+        "tya": "ちゃ", "tyi": "ちぃ", "tyu": "ちゅ", "tye": "ちぇ", "tyo": "ちょ",
+        "cya": "ちゃ", "cyi": "ちぃ", "cyu": "ちゅ", "cye": "ちぇ", "cyo": "ちょ",
+        "dya": "ぢゃ", "dyi": "ぢぃ", "dyu": "ぢゅ", "dye": "ぢぇ", "dyo": "ぢょ",
+        "nya": "にゃ", "nyi": "にぃ", "nyu": "にゅ", "nye": "にぇ", "nyo": "にょ",
+        "hya": "ひゃ", "hyi": "ひぃ", "hyu": "ひゅ", "hye": "ひぇ", "hyo": "ひょ",
+        "bya": "びゃ", "byi": "びぃ", "byu": "びゅ", "bye": "びぇ", "byo": "びょ",
+        "pya": "ぴゃ", "pyi": "ぴぃ", "pyu": "ぴゅ", "pye": "ぴぇ", "pyo": "ぴょ",
+        "mya": "みゃ", "myi": "みぃ", "myu": "みゅ", "mye": "みぇ", "myo": "みょ",
+        "rya": "りゃ", "ryi": "りぃ", "ryu": "りゅ", "rye": "りぇ", "ryo": "りょ",
+        "tsa": "つぁ", "tsi": "つぃ", "tse": "つぇ", "tso": "つぉ",
+        "tha": "てゃ", "thi": "てぃ", "thu": "てゅ", "the": "てぇ", "tho": "てょ",
+        "dha": "でゃ", "dhi": "でぃ", "dhu": "でゅ", "dhe": "でぇ", "dho": "でょ",
+        "twa": "とぁ", "twi": "とぃ", "twu": "とぅ", "twe": "とぇ", "two": "とぉ",
+        "dwa": "どぁ", "dwi": "どぃ", "dwu": "どぅ", "dwe": "どぇ", "dwo": "どぉ",
+        "fa": "ふぁ", "fi": "ふぃ", "fe": "ふぇ", "fo": "ふぉ",
+        "fya": "ふゃ", "fyu": "ふゅ", "fyo": "ふょ",
+        "va": "ゔぁ", "vi": "ゔぃ", "vu": "ゔ", "ve": "ゔぇ", "vo": "ゔぉ",
+        "vya": "ゔゃ", "vyi": "ゔぃ", "vyu": "ゔゅ", "vye": "ゔぇ", "vyo": "ゔょ",
+        "xa": "ぁ", "xi": "ぃ", "xu": "ぅ", "xe": "ぇ", "xo": "ぉ",
+        "la": "ぁ", "li": "ぃ", "lu": "ぅ", "le": "ぇ", "lo": "ぉ",
+        "xya": "ゃ", "xyi": "ぃ", "xyu": "ゅ", "xye": "ぇ", "xyo": "ょ", "xwa": "ゎ",
+        "lya": "ゃ", "lyi": "ぃ", "lyu": "ゅ", "lye": "ぇ", "lyo": "ょ", "lwa": "ゎ",
+        "xtu": "っ", "xtsu": "っ", "ltu": "っ", "ltsu": "っ", "-": "ー",
+    ]
+    private static let vowels = "aiueo"
+
+    static func kana(_ roman: String, finalize: Bool, reuseSecondN: Bool = false) -> String {
+        var remaining = roman[...]
+        var output = ""
+        while let first = remaining.first {
+            let next = remaining.dropFirst().first
+            if first == "n" {
+                if next == nil {
+                    output += finalize ? "ん" : "n"
+                    break
+                }
+                if next == "'" {
+                    output += "ん"
+                    remaining = remaining.dropFirst(2)
+                    continue
+                }
+                if next == "n" {
+                    // By default nn completes ん. The alternate reading reuses the second n.
+                    let third = remaining.dropFirst(2).first
+                    output += "ん"
+                    let startsSyllable = third.map { vowels.contains($0) || $0 == "y" } == true
+                    remaining = remaining.dropFirst(reuseSecondN && startsSyllable ? 1 : 2)
+                    continue
+                }
+                if let next, !vowels.contains(next) && next != "y" {
+                    output += "ん"
+                    remaining.removeFirst()
+                    continue
+                }
+            }
+            if first == next && "bcdfghjklmpqrstvwxyz".contains(first) {
+                output += "っ"
+                remaining.removeFirst()
+                continue
+            }
+
+            let match = (1...remaining.prefix(4).count).reversed().first {
+                syllables[String(remaining.prefix($0))] != nil
+            }
+            if let match, let kana = syllables[String(remaining.prefix(match))] {
+                output += kana
+                remaining = remaining.dropFirst(match)
+            } else {
+                output.append(remaining.removeFirst())
+            }
+        }
+        return output
+    }
+}

@@ -1,0 +1,172 @@
+<?xml version='1.0' encoding='utf-8'?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 620 688" role="img" aria-labelledby="archify-diagram-title archify-diagram-description" font-family="Arial, Hiragino Sans, sans-serif" xml:lang="ja" width="620" height="688">
+        <title id="archify-diagram-title">Sorekanaの導入構成図</title>
+        <desc id="archify-diagram-description">Archifyで生成されたアーキテクチャ図です。</desc>
+        
+        <defs>
+          <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+            <polygon points="0 0, 10 3.5, 0 7" fill="#94a3b8" />
+          </marker>
+          <marker id="arrowhead-emphasis" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+            <polygon points="0 0, 10 3.5, 0 7" fill="#34d399" />
+          </marker>
+          <marker id="arrowhead-security" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+            <polygon points="0 0, 10 3.5, 0 7" fill="#fb7185" />
+          </marker>
+          <marker id="arrowhead-dashed" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+            <polygon points="0 0, 10 3.5, 0 7" fill="#a78bfa" />
+          </marker>
+          <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+            <path d="M 40 0 L 0 0 0 40" stroke-width="0.5" stroke="#1e293b" fill="none" />
+          </pattern>
+        </defs>
+        <rect width="100%" height="100%" fill="#020617" /><rect width="100%" height="100%" fill="url(#grid)" />
+
+        
+        <rect x="48" y="188" width="461.8" height="122" rx="12" stroke-width="1" fill="rgba(251, 191, 36, 0.05)" stroke="#fbbf24" stroke-dasharray="8,4" />
+
+        
+        <g>
+          <path d="M 238 254 L 352.8 254" fill="none" stroke="#0f172a" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none" />
+          <path d="M 238 254 L 352.8 254" stroke-width="1.5" marker-end="url(#arrowhead)" stroke="#94a3b8" fill="none" />
+        </g>
+        <g>
+          <path d="M 355.4 104 L 362.1 104 Q 368.8 104 368.8 110.70000000000002 L 368.8 218" fill="none" stroke="#0f172a" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none" />
+          <path d="M 355.4 104 L 362.1 104 Q 368.8 104 368.8 110.70000000000002 L 368.8 218" stroke-width="1.5" marker-end="url(#arrowhead)" stroke="#94a3b8" fill="none" />
+        </g>
+        <g>
+          <path d="M 416.3 290 L 416.3 341 Q 416.3 349 408.3 349 L 286.9 349 Q 278.9 349 278.9 357 L 278.9 408" fill="none" stroke="#0f172a" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none" />
+          <path d="M 416.3 290 L 416.3 341 Q 416.3 349 408.3 349 L 286.9 349 Q 278.9 349 278.9 357 L 278.9 408" stroke-width="1.5" marker-end="url(#arrowhead)" stroke="#94a3b8" fill="none" />
+        </g>
+        <g>
+          <path d="M 278.9 480 L 278.9 548" fill="none" stroke="#0f172a" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none" />
+          <path d="M 278.9 480 L 278.9 548" stroke-width="1.5" marker-end="url(#arrowhead)" stroke="#94a3b8" fill="none" />
+        </g>
+        <g>
+          <path d="M 435.4 120 L 435.4 218" fill="none" stroke="#0f172a" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none" />
+          <path d="M 435.4 120 L 435.4 218" stroke-width="1.5" marker-end="url(#arrowhead-dashed)" stroke="#a78bfa" fill="none" stroke-dasharray="4,4" />
+        </g>
+
+        
+        <g id="node-sorekana-app" aria-label="Sorekana.app にフォーカス、~/Library/Input Methods/, 試用ZIPの標準構成">
+          <title>Sorekana.app · ~/Library/Input Methods/ · 試用ZIPの標準構成 · 入力ソースを登録</title>
+          <rect x="78" y="218" width="160" height="72" rx="8" fill="#0f172a" stroke="none" />
+          <rect x="78" y="218" width="160" height="72" rx="8" stroke-width="1.5" fill="rgba(8, 51, 68, 0.4)" stroke="#22d3ee" />
+          <g aria-hidden="true" transform="translate(84 224) scale(0.6875)" fill="none" stroke="#22d3ee" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="3" width="12" height="10" rx="2" />
+            <path d="M2 6.5h12" />
+            <circle cx="4.1" cy="4.8" r=".7" fill="#22d3ee" stroke="none" />
+            <circle cx="6.3" cy="4.8" r=".7" fill="#22d3ee" stroke="none" />
+          </g>
+          <text x="158" y="252" font-size="14" font-weight="600" text-anchor="middle" fill="#ffffff">Sorekana.app</text>
+        <text x="158" y="268" font-size="10.5" text-anchor="middle" fill="#94a3b8">~/Library/Input Methods/</text>
+        <text x="158" y="282" font-size="7" text-anchor="middle" fill="#22d3ee">入力ソースを登録</text>
+        </g>
+
+        <g id="node-conversion-adapter" aria-label="ime.py にフォーカス、かな漢字変換アダプター, 試用ZIPの標準構成">
+          <title>ime.py · かな漢字変換アダプター · 試用ZIPの標準構成 · アプリに同梱</title>
+          <rect x="352.8" y="218" width="127" height="72" rx="8" fill="#0f172a" stroke="none" />
+          <rect x="352.8" y="218" width="127" height="72" rx="8" stroke-width="1.5" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" />
+          <g aria-hidden="true" transform="translate(358.8 224) scale(0.6875)" fill="none" stroke="#34d399" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M6 3 3 8l3 5M10 3l3 5-3 5" />
+          </g>
+          <text x="416.3" y="252" font-size="14" font-weight="600" text-anchor="middle" fill="#ffffff">ime.py</text>
+        <text x="416.3" y="268" font-size="9" text-anchor="middle" fill="#94a3b8">かな漢字変換アダプター</text>
+        <text x="416.3" y="282" font-size="7" text-anchor="middle" fill="#34d399">アプリに同梱</text>
+        </g>
+
+        <g id="node-python" aria-label="Python にフォーカス、既定は /usr/bin/python3, アーキテクチャコンポーネント">
+          <title>Python · 既定は /usr/bin/python3 · アーキテクチャコンポーネント · 3.14推奨・変更可</title>
+          <rect x="202.4" y="48" width="153" height="72" rx="8" fill="#0f172a" stroke="none" />
+          <rect x="202.4" y="48" width="153" height="72" rx="8" stroke-width="1.5" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" />
+          <g aria-hidden="true" transform="translate(208.4 54) scale(0.6875)" fill="none" stroke="#34d399" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M6 3 3 8l3 5M10 3l3 5-3 5" />
+          </g>
+          <text x="278.9" y="82" font-size="14" font-weight="600" text-anchor="middle" fill="#ffffff">Python</text>
+        <text x="278.9" y="98" font-size="10.5" text-anchor="middle" fill="#94a3b8">既定は /usr/bin/python3</text>
+        <text x="278.9" y="112" font-size="7" text-anchor="middle" fill="#34d399">3.14推奨・変更可</text>
+        </g>
+
+        <g id="node-inference-runtime" aria-label="llama.cpp にフォーカス、runtime/llama-completion, アーキテクチャコンポーネント">
+          <title>llama.cpp · runtime/llama-completion · アーキテクチャコンポーネント · 別途取得・検証版 b12974</title>
+          <rect x="198.9" y="408" width="160" height="72" rx="8" fill="#0f172a" stroke="none" />
+          <rect x="198.9" y="408" width="160" height="72" rx="8" stroke-width="1.5" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" />
+          <g aria-hidden="true" transform="translate(204.9 414) scale(0.6875)" fill="none" stroke="#34d399" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M6 3 3 8l3 5M10 3l3 5-3 5" />
+          </g>
+          <text x="278.9" y="442" font-size="14" font-weight="600" text-anchor="middle" fill="#ffffff">llama.cpp</text>
+        <text x="278.9" y="458" font-size="10.5" text-anchor="middle" fill="#94a3b8">runtime/llama-completion</text>
+        <text x="278.9" y="472" font-size="7" text-anchor="middle" fill="#34d399">別途取得・検証版 b12974</text>
+        </g>
+
+        <g id="node-model-weights" aria-label="対応するGGUF にフォーカス、資材フォルダの models/, アーキテクチャコンポーネント">
+          <title>対応するGGUF · 資材フォルダの models/ · アーキテクチャコンポーネント · 別途取得・切替可</title>
+          <rect x="205.4" y="548" width="147" height="72" rx="8" fill="#0f172a" stroke="none" />
+          <rect x="205.4" y="548" width="147" height="72" rx="8" stroke-width="1.5" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" />
+          <g aria-hidden="true" transform="translate(211.4 554) scale(0.6875)" fill="none" stroke="#a78bfa" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+            <ellipse cx="8" cy="4" rx="5" ry="2" />
+            <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2" />
+          </g>
+          <text x="278.9" y="582" font-size="13.7" font-weight="600" text-anchor="middle" fill="#ffffff">対応するGGUF</text>
+        <text x="278.9" y="598" font-size="10.5" text-anchor="middle" fill="#94a3b8">資材フォルダの models/</text>
+        <text x="278.9" y="612" font-size="7" text-anchor="middle" fill="#a78bfa">別途取得・切替可</text>
+        </g>
+
+        <g id="node-extended-dictionary" aria-label="拡張候補用辞書 にフォーカス、ja-lexicon/words.sqlite3, アーキテクチャコンポーネント">
+          <title>拡張候補用辞書 · ja-lexicon/words.sqlite3 · アーキテクチャコンポーネント · 任意・ビルド時に同梱</title>
+          <rect x="419.4" y="48" width="160" height="72" rx="8" fill="#0f172a" stroke="none" />
+          <rect x="419.4" y="48" width="160" height="72" rx="8" stroke-width="1.5" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" />
+          <g aria-hidden="true" transform="translate(425.4 54) scale(0.6875)" fill="none" stroke="#a78bfa" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+            <ellipse cx="8" cy="4" rx="5" ry="2" />
+            <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2" />
+          </g>
+          <text x="499.4" y="82" font-size="13.3" font-weight="600" text-anchor="middle" fill="#ffffff">拡張候補用辞書</text>
+        <text x="499.4" y="98" font-size="10.5" text-anchor="middle" fill="#94a3b8">ja-lexicon/words.sqlite3</text>
+        <text x="499.4" y="112" font-size="7" text-anchor="middle" fill="#a78bfa">任意・ビルド時に同梱</text>
+        </g>
+
+        
+        <g>
+          <rect x="251.99999999999997" y="234" width="86.8" height="14" rx="3" fill="#0f172a" stroke="none" />
+          <text x="295.4" y="244" font-size="9.4" font-weight="500" text-anchor="middle" fill="#94a3b8">読みと文脈を渡す</text>
+        </g>
+        <g>
+          <rect x="344.6" y="141" width="48.4" height="14" rx="3" fill="#0f172a" stroke="none" />
+          <text x="368.8" y="151" font-size="10" font-weight="500" text-anchor="middle" fill="#94a3b8">実行環境</text>
+        </g>
+        <g>
+          <rect x="299.40000000000003" y="315" width="96.39999999999999" height="14" rx="3" fill="#0f172a" stroke="none" />
+          <text x="347.6" y="325" font-size="8" text-anchor="middle" fill="#94a3b8">ローカル推論を呼ぶ</text>
+        </g>
+        <g>
+          <rect x="230.7" y="484" width="96.39999999999999" height="14" rx="3" fill="#0f172a" stroke="none" />
+          <text x="278.9" y="494" font-size="9.3" font-weight="500" text-anchor="middle" fill="#94a3b8">選択した重みを読む</text>
+        </g>
+        <g>
+          <rect x="441.4" y="162" width="115.6" height="14" rx="3" fill="#0f172a" stroke="none" />
+          <text x="499.2" y="172" font-size="9.2" font-weight="500" text-anchor="middle" fill="#a78bfa">同梱時に辞書候補を追加</text>
+        </g>
+
+        
+        <g>
+          <rect x="52" y="198" width="101.8" height="16" rx="3" fill="#0f172a" stroke="none" />
+          <text x="56" y="211" font-size="9" font-weight="600" fill="#fbbf24">試用ZIPの標準構成</text>
+        </g>
+
+        
+        <g>
+          <text x="40" y="652" font-size="12" font-weight="650" fill="#ffffff">凡例</text>
+          <g>
+            <rect x="40" y="663" width="16" height="10" rx="2.5" stroke-width="1" fill="rgba(8, 51, 68, 0.4)" stroke="#22d3ee" />
+            <text x="62" y="672" font-size="10" font-weight="500" fill="#94a3b8">フロントエンド</text>
+          </g>
+          <g>
+            <rect x="192" y="663" width="16" height="10" rx="2.5" stroke-width="1" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" />
+            <text x="214" y="672" font-size="10" font-weight="500" fill="#94a3b8">バックエンド</text>
+          </g>
+          <g>
+            <rect x="332" y="663" width="16" height="10" rx="2.5" stroke-width="1" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" />
+            <text x="354" y="672" font-size="10" font-weight="500" fill="#94a3b8">データベース</text>
+          </g>
+        </g>
+      </svg>

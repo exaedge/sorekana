@@ -2,6 +2,8 @@
 
 [English README](README.en.md) · On-device Japanese input for Apple Silicon Macs.
 
+![Sorekana — Macで動くローカルAI日本語入力](docs/assets/sorekana-github-hero.jpg)
+
 Sorekana（それかな）は、ExaEdgeが開発するApple Silicon搭載Mac向けの日本語IMEです。かな漢字変換を端末内で実行し、対応モデルを切り替えられます。
 
 [Macで使う](#macで使う人向け) · [CLIとソースビルド](#開発者向け) · [ロードマップ](ROADMAP.md)
@@ -20,7 +22,7 @@ Apple Silicon搭載Mac向けの未署名・未公証の試用版です。自己�
 
 ### 主な機能と設定
 
-![変換候補一覧の表示例](docs/assets/candidate-panel-reference.png)
+<img src="docs/assets/candidate-panel-reference.png" width="373" alt="変換候補一覧の表示例">
 
 入力ソースで `nan'nohito` と入力し、Spaceで「なんのひと」を「何の人」に変換し、Returnで確定できる。
 
@@ -46,6 +48,10 @@ printf '%s\n' 'いいてんきです' | python3 ime.py --context '今日は'
 既定モデルでは「へんかんのてすと」が「変換のテスト」になる。`--list-models` で対応モデルを確認できる。別のモデルを使う場合は、用意したモデルのIDを `--model` で指定する。
 
 ### 導入構成
+
+試用ZIPを使う場合の構成です。
+
+[![Sorekanaの導入構成。アプリに同梱されたime.pyをPythonで実行し、llama.cppが利用者の選んだGGUFで端末内推論する。辞書は任意。](docs/assets/sorekana-installation-r5-ja.svg)](docs/assets/sorekana-installation-r5-ja.svg)
 
 Apple Silicon搭載Mac（arm64）のmacOS 27.2.1で、Python 3.14.10と `llama.cpp` の `llama-completion`（b12974）を使い、CLIとmacOS入力ソースの変換を確認した。入力ソースのビルドターゲットはmacOS 15.0。macOS 15.xでの動作は未検証。 [動作環境と取得先](docs/models.md#requirements)
 

@@ -2,6 +2,8 @@
 
 [日本語 README](README.md)
 
+![Sorekana — on-device AI Japanese input for macOS](docs/assets/sorekana-github-hero.jpg)
+
 Sorekana is a Japanese IME for Apple Silicon Macs, built by ExaEdge. It converts kana to kanji on-device and lets you switch between supported models.
 
 [Use Sorekana on your Mac](#use-sorekana-on-your-mac) · [CLI and source builds](#for-developers) · [Roadmap (Japanese)](ROADMAP.md)
@@ -20,7 +22,7 @@ If double-clicking does not open it, go to System Settings → Privacy & Securit
 
 ### Features and settings
 
-![Example of the conversion candidate list](docs/assets/candidate-panel-reference.png)
+<img src="docs/assets/candidate-panel-reference.png" width="373" alt="Example of the conversion candidate list">
 
 Try typing `nan'nohito` in the input source. Press Space to convert `なんのひと` to `何の人`, then press Return to confirm.
 
@@ -46,6 +48,10 @@ printf '%s\n' 'いいてんきです' | python3 ime.py --context '今日は'
 With the default model, `へんかんのてすと` converts to `変換のテスト`. Run `python3 ime.py --list-models` to see the supported models. Pass the ID of a model you have downloaded with `--model` to use it.
 
 ### Installation architecture
+
+This diagram shows the trial ZIP setup.
+
+[![Sorekana installation architecture. Python runs the app’s bundled ime.py, which calls llama.cpp for on-device inference with the selected GGUF model. The dictionary is optional.](docs/assets/sorekana-installation-r5-en.svg)](docs/assets/sorekana-installation-r5-en.svg)
 
 CLI and macOS input source conversion were tested on macOS 27.2.1 on an Apple Silicon Mac (arm64), using Python 3.14.10 and `llama-completion` from `llama.cpp` b12974. The input source build targets macOS 15.0. Testing on macOS 15.x is pending. [Requirements and downloads](docs/models.md#requirements)
 

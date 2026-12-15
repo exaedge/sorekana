@@ -20,6 +20,8 @@ Apple Silicon搭載Mac向けの未署名・未公証の試用版です。自己�
 
 ### 主な機能と設定
 
+![変換候補一覧の表示例](docs/assets/candidate-panel-reference.png)
+
 入力ソースで `nan'nohito` と入力し、Spaceで「なんのひと」を「何の人」に変換し、Returnで確定できる。
 
 - Spaceで第1候補を表示し、もう一度押すと候補一覧が開く。拡張候補用の辞書を追加している場合は、辞書の候補も表示される。

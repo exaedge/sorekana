@@ -20,6 +20,8 @@ If double-clicking does not open it, go to System Settings → Privacy & Securit
 
 ### Features and settings
 
+![Example of the conversion candidate list](docs/assets/candidate-panel-reference.png)
+
 Try typing `nan'nohito` in the input source. Press Space to convert `なんのひと` to `何の人`, then press Return to confirm.
 
 - Press Space to see the first conversion, then press it again to open the candidate list. The optional dictionary adds more candidates.

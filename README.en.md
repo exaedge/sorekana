@@ -10,13 +10,13 @@ Sorekana is a Japanese IME for Apple Silicon Macs, built by ExaEdge. It converts
 
 ### Install from a package
 
-Sorekana is for Apple Silicon Macs. The signed and notarized installer is in preparation. Once it is available:
+This unsigned, unnotarized preview is for Apple Silicon Macs. Try it at your own risk.
 
 1. Download `Sorekana-0.2.4-macos-arm64.pkg` from [GitHub Releases](https://github.com/exaedge/sorekana/releases) and double-click it to install. The package includes everything needed for conversion.
 2. Open System Settings → Keyboard → Text Input → Edit → + and add Sorekana or それかな under Japanese. If it is missing from the list, log out and back in, then check again.
 3. Select Sorekana from the input menu. In TextEdit, type `henkann` and press Space to convert it to `変換`. Press Return to confirm.
 
-Use non-notarized test builds at your own risk. If double-clicking does not open it, go to System Settings → Privacy & Security and scroll down to Security. If the file is listed there, click Open Anyway and confirm by choosing Open. [Apple’s instructions](https://support.apple.com/en-us/102445)
+If double-clicking does not open it, go to System Settings → Privacy & Security and scroll down to Security. If the file is listed there, click Open Anyway and confirm by choosing Open. [Apple’s instructions](https://support.apple.com/en-us/102445)
 
 ### Features and settings
 

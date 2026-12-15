@@ -4,7 +4,7 @@
 
 ## Requirements
 
-利用するGGUFと推論ランタイムは利用者が取得する。変換は端末内で実行する。 / Download the runtime and a supported GGUF model separately. Conversion runs on your Mac.
+インストーラ版にはPython、推論ランタイム、既定のGGUFが付属する。CLIやソースビルドのZIPを使う場合や、別のモデルを使う場合は以下の手順で用意する。変換は端末内で実行する。 / The installer includes Python, the runtime, and the default GGUF. Follow this guide for the CLI, the ZIP built from source, or an additional model. Conversion runs on your Mac.
 
 | 項目 / Component | 対応環境 / Requirement |
 | --- | --- |
@@ -18,7 +18,7 @@ macOS 15.xでの実機検証は未実施。 / Testing on macOS 15.x is pending.
 
 ## Python runtime
 
-macOS 27.2.1でPython 3.14.10を使いCLIの変換と入力ソースの自己テストを確認した。入力ソースの既定は `/usr/bin/python3`。この検証機では3.9.6で、Python 3.9の上流サポートは2025年10月31日に終了した。 / CLI conversion and the input source self-test passed on macOS 27.2.1 with Python 3.14.10. The input source defaults to `/usr/bin/python3`, which was 3.9.6 on the test Mac. Upstream support for Python 3.9 ended on October 31, 2025. [Pythonのサポート状況 / Python version status](https://devguide.python.org/versions/)
+macOS 27.2.1でPython 3.14.10を使いCLIの変換と入力ソースの自己テストを確認した。インストーラ版の入力ソースは既定で同梱Pythonを使う。ソースビルド版は明示設定がなければ `/usr/bin/python3` を使う。この検証機の `/usr/bin/python3` は3.9.6で、Python 3.9の上流サポートは2025年10月31日に終了した。 / CLI conversion and the input source self-test passed on macOS 27.2.1 with Python 3.14.10. The installer’s input source uses bundled Python by default. A build from source uses `/usr/bin/python3` unless configured otherwise. On the test Mac, `/usr/bin/python3` was version 3.9.6. Upstream support for Python 3.9 ended on October 31, 2025. [Pythonのサポート状況 / Python version status](https://devguide.python.org/versions/)
 
 入力ソースで別途入れたPython 3.14を使うには、`python3.14` がターミナルで実行できる状態で、次を実行する。 / To use Python 3.14 in the input source, run the following once `python3.14` is available in your terminal.
 
@@ -34,7 +34,7 @@ python_path="$(python3.14 -c 'import sys; print(sys.executable)')" &&
 
 ## Downloads and checksums
 
-- `llama-completion` と同じ配布物のライブラリをまとめて `.local/runtime/` に置く。macOS arm64では `llama.cpp` b12974（`72a780e6a`）で変換を確認済み。別の版を使う場合は、対応GGUFの読み込みと下の変換例で動作を確認する。 / Put `llama-completion` and the libraries from the same distribution in `.local/runtime/`. Conversion was tested with `llama.cpp` b12974 (`72a780e6a`) on macOS arm64. If you use a different build, check that it loads your GGUF and runs the sample conversion below. [動作確認済みの配布版 / Tested release](https://github.com/ggml-org/llama.cpp/releases/tag/b12974)
+- CLIやソースビルドのZIPを使う場合は、`llama-completion` と同じ配布物のライブラリをまとめて `.local/runtime/` に置く。macOS arm64では `llama.cpp` b12974（`72a780e6a`）で変換を確認済み。別の版を使う場合は、対応GGUFの読み込みと下の変換例で動作を確認する。 / For the CLI or a ZIP built from source, put `llama-completion` and the libraries from the same distribution in `.local/runtime/`. Conversion was tested with `llama.cpp` b12974 (`72a780e6a`) on macOS arm64. If you use a different build, check that it loads your GGUF and runs the sample conversion below. [動作確認済みの配布版 / Tested release](https://github.com/ggml-org/llama.cpp/releases/tag/b12974)
 - 表から対応GGUFを1つ取得し、ファイル名を保ったまま `.local/models/` に置く。 / Download one of the GGUF files below and keep its original name in `.local/models/`.
 - 下のSHA-256は記載の配布ファイルに対応する。`shasum -a 256 <file>` で照合する。 / The checksums below apply to the listed files. Verify them with `shasum -a 256 <file>`.
 
@@ -74,7 +74,7 @@ mkdir -p "$assets/models"
 cp -n "$weights" "$assets/models/"
 ```
 
-1. `runtime/` に `llama-completion` とその同梱ライブラリがあることを確認する。`models/` では表のファイル名を使う。
+1. `models/` では表のファイル名を使う。インストーラ版は同梱の `llama-completion` を使える。ソースビルドのZIPでは、`runtime/` に `llama-completion` とその同梱ライブラリを配置する。
 2. 入力メニューでSorekanaを選び、「Sorekana 設定…」または「それかな 設定…」を開く。
 3. モデルを選んで保存し、テキスト欄で `henkan'notesuto` と入力してSpaceで変換する。設定は次の変換から反映される。
 

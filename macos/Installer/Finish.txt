@@ -1,0 +1,6 @@
+1. Open System Settings → Keyboard.
+2. Under Text Input, click Edit → +.
+3. Select Japanese and add Sorekana.
+4. Select Sorekana from the input menu. In TextEdit, type henkann and press Space.
+
+If Sorekana is missing from the list, log out and back in, then repeat steps 1–3.

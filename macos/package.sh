@@ -14,13 +14,12 @@ fi
 mkdir -p "$package_root"
 build="$(mktemp -d "$package_root/sorekana-$version.XXXXXX")"
 app="$build/Sorekana.app"
-zip="$build/Sorekana-$version-macos-arm64.zip"
 
 # Discard only this invocation's partial output.
 trap 'rm -rf -- "$build"' EXIT
 trap 'exit 1' HUP INT TERM
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-/usr/bin/plutil -lint "$source_dir/Info.plist"
+/usr/bin/plutil -lint "$source_dir/Info.plist" >&2
 cp "$source_dir/Info.plist" "$app/Contents/Info.plist"
 cp "$project/ime.py" "$project/LICENSE" "$project/THIRD_PARTY_NOTICES.md" "$app/Contents/Resources/"
 for locale in en ja; do
@@ -58,7 +57,7 @@ done
 rm "$build/menu.png" "$build/menu@2x.png" "$build/menu.tiff" "$build/menu@2x.tiff"
 
 lexicon="$project/.local/dictionaries/ja-lexicon"
-if [ -d "$lexicon" ]; then
+if [ "${SOREKANA_INCLUDE_LEXICON:-1}" = 1 ] && [ -d "$lexicon" ]; then
     mkdir "$app/Contents/Resources/ja-lexicon"
     cp "$lexicon/words.sqlite3" "$lexicon/NOTICE.txt" "$app/Contents/Resources/ja-lexicon/"
 fi
@@ -72,7 +71,12 @@ xcrun --sdk macosx swiftc -O -warnings-as-errors -sdk "$sdk" -target "arm64-appl
     -o "$app/Contents/MacOS/$executable"
 /usr/bin/codesign --sign - --timestamp=none "$app"
 /usr/bin/codesign --verify --strict "$app"
-/usr/bin/ditto -c -k --norsrc --noextattr --noacl --keepParent "$app" "$zip"
+set -- "$app"
+if [ "${SOREKANA_PACKAGE_ZIP:-1}" = 1 ]; then
+    zip="$build/Sorekana-$version-macos-arm64.zip"
+    /usr/bin/ditto -c -k --norsrc --noextattr --noacl --keepParent "$app" "$zip"
+    set -- "$app" "$zip"
+fi
 trap - EXIT HUP INT TERM
 
-printf '%s\n' "$app" "$zip"
+printf '%s\n' "$@"

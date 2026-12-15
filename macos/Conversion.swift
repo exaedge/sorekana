@@ -35,7 +35,8 @@ struct LocalConversion {
         func process(mode: String) -> Process {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: python)
-            process.arguments = ["-I", "-X", "utf8", script.path, "--language", "ja", "--model", model,
+            // Keep Python bytecode caches out of the signed app bundle.
+            process.arguments = ["-I", "-B", "-X", "utf8", script.path, "--language", "ja", "--model", model,
                                  "--ime-mode", mode, "--runner", runner.path, "--weights", weights.path]
             process.standardError = FileHandle.nullDevice
             return process
@@ -166,8 +167,11 @@ struct LocalConversion {
     private static func loadResources() throws -> Resources {
         let assets = try assetDirectory()
         let settings = try loadSettings(from: assets)
-        let runner = assets.appendingPathComponent("runtime/llama-completion")
-        let weights = assets.appendingPathComponent("models").appendingPathComponent(settings.weights)
+        let localRunner = assets.appendingPathComponent("runtime/llama-completion")
+        let runner = FileManager.default.isExecutableFile(atPath: localRunner.path)
+            ? localRunner
+            : bundledAsset("runtime/llama-completion") ?? localRunner
+        let weights = modelURL(settings.weights, in: assets)
         let fileManager = FileManager.default
         guard let script = Bundle.main.url(forResource: "ime", withExtension: "py"),
               fileManager.isExecutableFile(atPath: settings.python),
@@ -176,6 +180,18 @@ struct LocalConversion {
             throw ConversionError.unavailable
         }
         return Resources(python: settings.python, script: script, runner: runner, weights: weights, model: settings.model)
+    }
+
+    private static func bundledAsset(_ path: String) -> URL? {
+        Bundle.main.resourceURL?
+            .appendingPathComponent("SorekanaRuntime", isDirectory: true)
+            .appendingPathComponent(path)
+    }
+
+    private static func modelURL(_ filename: String, in assets: URL) -> URL {
+        let path = "models/\(filename)"
+        let local = assets.appendingPathComponent(path)
+        return FileManager.default.isReadableFile(atPath: local.path) ? local : bundledAsset(path) ?? local
     }
 
     static func assetDirectory() throws -> URL {
@@ -205,7 +221,7 @@ struct LocalConversion {
         var settings = try readSettings(from: assets)
         if let model = changes["Model"], model != (settings["Model"] ?? defaultModel) {
             let weights = try weightsForModel(model)
-            guard FileManager.default.isReadableFile(atPath: assets.appendingPathComponent("models/\(weights)").path) else {
+            guard FileManager.default.isReadableFile(atPath: modelURL(weights, in: assets).path) else {
                 throw ConversionError.unavailable
             }
         }
@@ -229,7 +245,11 @@ struct LocalConversion {
 
     private static func loadSettings(from assets: URL) throws -> (python: String, model: String, weights: String) {
         let settings = try readSettings(from: assets)
-        let python = settings["PythonExecutable"] ?? "/usr/bin/python3"
+        let bundledPython = bundledAsset("python/bin/python3")?.path
+        let defaultPython = bundledPython.flatMap {
+            FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil
+        } ?? "/usr/bin/python3"
+        let python = settings["PythonExecutable"] ?? defaultPython
         let model = settings["Model"] ?? defaultModel
         guard python.hasPrefix("/") else { throw ConversionError.invalidSettings }
         return (python, model, try weightsForModel(model))

@@ -2,19 +2,21 @@
 
 [日本語 README](README.md)
 
+Sorekana is a Japanese input method (IME) for Apple Silicon Macs, developed by ExaEdge. Its on-device AI uses context to convert kana to kanji, and you can switch between supported models. The open-source developer preview includes source code, a command-line tool, and build instructions.
+
+[Try it on your Mac](#install-from-a-package) · [CLI and source builds](#for-developers) · [Roadmap (Japanese)](ROADMAP.md)
+
 ![Sorekana — on-device AI Japanese input for macOS](docs/assets/sorekana-github-hero.jpg)
-
-Sorekana is a Japanese IME for Apple Silicon Macs, built by ExaEdge. It converts kana to kanji on-device and lets you switch between supported models.
-
-[Use Sorekana on your Mac](#use-sorekana-on-your-mac) · [CLI and source builds](#for-developers) · [Roadmap (Japanese)](ROADMAP.md)
 
 ## Use Sorekana on your Mac
 
 ### Install from a package
 
-This unsigned, unnotarized preview is for Apple Silicon Macs. Try it at your own risk.
+The public preview for Apple Silicon Macs is v0.2.4. The unsigned, unnotarized `.pkg` includes Python, the inference runtime, and the default kana-to-kanji model. Try it at your own risk.
 
-1. Download `Sorekana-0.2.4-macos-arm64.pkg` from [GitHub Releases](https://github.com/exaedge/sorekana/releases) and double-click it to install. The package includes everything needed for conversion.
+Conversion with the bundled model was tested on macOS 27.3 after extracting the package. A fresh installation on another Mac has yet to be tested. The input source build targets macOS 15.0. Testing on macOS 15 is pending. [Requirements](docs/models.md#requirements)
+
+1. Download `Sorekana-0.2.4-macos-arm64.pkg` from the [v0.2.4 preview and SHA-256](https://github.com/exaedge/sorekana/releases/tag/v0.2.4) page and double-click to install.
 2. Open System Settings → Keyboard → Text Input → Edit → + and add Sorekana or それかな under Japanese. If it is missing from the list, log out and back in, then check again.
 3. Select Sorekana from the input menu. In TextEdit, type `henkann` and press Space to convert it to `変換`. Press Return to confirm.
 
@@ -53,7 +55,7 @@ This diagram shows the trial ZIP setup.
 
 [![Sorekana installation architecture. Python runs the app’s bundled ime.py, which calls llama.cpp for on-device inference with the selected GGUF model. The dictionary is optional.](docs/assets/sorekana-installation-r5-en.svg)](docs/assets/sorekana-installation-r5-en.svg)
 
-CLI and macOS input source conversion were tested on macOS 27.2.1 on an Apple Silicon Mac (arm64), using Python 3.14.10 and `llama-completion` from `llama.cpp` b12974. The input source build targets macOS 15.0. Testing on macOS 15.x is pending. [Requirements and downloads](docs/models.md#requirements)
+CLI and macOS input source conversion were tested on macOS 27.2 on an Apple Silicon Mac (arm64), using Python 3.14.10 and `llama-completion` from `llama.cpp` b12974. The input source build targets macOS 15.0. Testing on macOS 15 is pending. [Requirements and downloads](docs/models.md#requirements)
 
 - The trial ZIP includes `Sorekana.app`, which provides the macOS input source and settings. The bundled `ime.py` handles kana-to-kanji conversion and also runs as a command-line tool.
 - For the CLI or a ZIP built from source, provide Python 3.14 (recommended), `llama-completion` from `llama.cpp` with the libraries from the same distribution, and a supported GGUF model. Python runs the conversion code, and the runtime runs inference on your Mac.
@@ -61,7 +63,7 @@ CLI and macOS input source conversion were tested on macOS 27.2.1 on an Apple Si
 
 [Manually add the input source](#add-sorekana-as-an-input-source)
 
-### Install from Terminal or an agent
+### Install from Terminal when a signed and notarized package is available
 
 Once the signed and notarized `.pkg` is available, replace the example path with the downloaded file. Then follow the [steps to add the input source](#install-from-a-package).
 

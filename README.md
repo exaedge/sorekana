@@ -1,20 +1,22 @@
 # Sorekana（それかな）
 
-[English README](README.en.md) · On-device Japanese input for Apple Silicon Macs.
+[English README](README.en.md)
+
+Sorekana（それかな）は、ExaEdgeが開発するApple Silicon搭載Mac向けの日本語入力システム（IME）です。Mac上で動くAIモデルが文脈を使ってかな漢字変換し、対応モデルを切り替えられます。開発者向けOSSプレビューとして、ソースコード、CLI、ビルド手順を公開しています。
+
+[Macで試す](#インストーラで始める) · [開発者向けのCLIとソースビルド](#開発者向け) · [ロードマップ](ROADMAP.md)
 
 ![Sorekana — Macで動くローカルAI日本語入力](docs/assets/sorekana-github-hero.jpg)
-
-Sorekana（それかな）は、ExaEdgeが開発するApple Silicon搭載Mac向けの日本語IMEです。かな漢字変換を端末内で実行し、対応モデルを切り替えられます。
-
-[Macで使う](#macで使う人向け) · [CLIとソースビルド](#開発者向け) · [ロードマップ](ROADMAP.md)
 
 ## Macで使う人向け
 
 ### インストーラで始める
 
-Apple Silicon搭載Mac向けの未署名・未公証の試用版です。自己責任でお試しください。
+Apple Silicon搭載Mac向けの公開試用版は v0.2.4 です。この `.pkg` は未署名・未公証で、Python、推論ランタイム、既定のかな漢字変換モデルを同梱します。自己責任でお試しください。
 
-1. [GitHub Releases](https://github.com/exaedge/sorekana/releases) で `Sorekana-0.2.4-macos-arm64.pkg` をダウンロードし、ダブルクリックしてインストールします。変換に必要なものは同梱されています。
+macOS 27.3 で、パッケージを展開し同梱モデルで変換を確認しました。別のMacへの新規インストールは未検証です。入力ソースのビルドターゲットは macOS 15.0 で、macOS 15 での実機検証は未実施です。 [動作環境](docs/models.md#requirements)
+
+1. [v0.2.4の試用版とSHA-256](https://github.com/exaedge/sorekana/releases/tag/v0.2.4)のページで `Sorekana-0.2.4-macos-arm64.pkg` をダウンロードし、ダブルクリックしてインストールします。
 2. 「システム設定」→「キーボード」→「テキスト入力」の「編集」→「＋」を開き、日本語の「それかな」または「Sorekana」を追加します。一覧に表示されなければ、再ログインして確認します。
 3. 入力メニューで「それかな」を選びます。テキストエディットで `henkann` と入力してSpaceを押すと「変換」になります。Returnで確定します。
 
@@ -53,7 +55,7 @@ printf '%s\n' 'いいてんきです' | python3 ime.py --context '今日は'
 
 [![Sorekanaの導入構成。アプリに同梱されたime.pyをPythonで実行し、llama.cppが利用者の選んだGGUFで端末内推論する。辞書は任意。](docs/assets/sorekana-installation-r5-ja.svg)](docs/assets/sorekana-installation-r5-ja.svg)
 
-Apple Silicon搭載Mac（arm64）のmacOS 27.2.1で、Python 3.14.10と `llama.cpp` の `llama-completion`（b12974）を使い、CLIとmacOS入力ソースの変換を確認した。入力ソースのビルドターゲットはmacOS 15.0。macOS 15.xでの動作は未検証。 [動作環境と取得先](docs/models.md#requirements)
+Apple Silicon搭載Mac（arm64）のmacOS 27.2で、Python 3.14.10と `llama.cpp` の `llama-completion`（b12974）を使い、CLIとmacOS入力ソースの変換を確認した。入力ソースのビルドターゲットはmacOS 15.0。macOS 15での動作は未検証。 [動作環境と取得先](docs/models.md#requirements)
 
 - 試用ZIPには、macOSの入力ソースと設定画面を提供する `Sorekana.app` が入る。アプリに同梱する `ime.py` がかな漢字変換を受け持ち、同じコードをCLIからも使える。
 - CLIやソースビルドのZIPでは、Python 3.14（推奨）、`llama.cpp` の `llama-completion` と同じ配布物のライブラリ、対応するGGUFモデルを別途用意する。Pythonが変換コードを実行し、ランタイムがモデルを読み込んでMac上で推論する。
@@ -61,7 +63,7 @@ Apple Silicon搭載Mac（arm64）のmacOS 27.2.1で、Python 3.14.10と `llama.c
 
 [手動で入力ソースを追加する](#自分のmacで使う場合)
 
-### ターミナルやエージェントからインストールする
+### 署名・公証済みパッケージの公開後にターミナルで導入する
 
 署名・公証済みの配布用 `.pkg` が公開されたら、ダウンロードしたファイルのパスを指定してインストールできます。続いて[入力ソースを追加](#インストーラで始める)します。
 

@@ -2,6 +2,7 @@ final class Probe: NSObject, IMKTextInput {
     private let storage: NSMutableString
     var marked = NSRange(location: NSNotFound, length: 0)
     var selection: NSRange
+    var learned: [CandidateSelection] = []
     var document: String { storage as String }
     var markedText: String? { marked.location == NSNotFound ? nil : storage.substring(with: marked) }
 
@@ -57,9 +58,9 @@ final class Probe: NSObject, IMKTextInput {
 extension LocalIMEController {
     var isConverting: Bool { composition.request != nil }
 
-    func finishSyntheticConversion() {
+    func finishSyntheticConversion(_ candidates: [String] = ["何の人"]) {
         if let request = composition.request {
-            primaryFinished(request, candidate: "何の人", ranked: ["何の人"], alternate: nil)
+            primaryFinished(request, candidate: candidates.first, ranked: candidates, alternate: nil)
         }
     }
     var hasCandidate: Bool { composition.candidate != nil }
@@ -99,6 +100,16 @@ private func start(_ controller: LocalIMEController, _ client: Probe) {
     precondition(controller.isConverting)
 }
 
+private func startSplit(_ controller: LocalIMEController, _ client: Probe) {
+    type("kanautsuru", in: controller, client)
+    send(controller, client, kVK_Space, " ")
+    for _ in 0..<3 {
+        send(controller, client, kVK_LeftArrow, "\u{F702}", modifiers: .shift)
+    }
+    controller.finishSyntheticConversion(["仮名", "佳奈"])
+    send(controller, client, kVK_RightArrow, "\u{F703}")
+}
+
 setbuf(stdout, nil)
 
 do {
@@ -107,19 +118,21 @@ do {
     controller.finishSyntheticConversion()
     precondition(client.markedText == "何の人")
     type("ka", in: controller, client)
-    check(client.document == "何の人か" && client.markedText == "か", "displayed candidate, next kana", client)
+    check(client.document == "何の人か" && client.markedText == "か" && client.learned.isEmpty,
+          "displayed default, next kana, no learning", client)
 }
 
 do {
     let (controller, client) = field()
     start(controller, client)
     send(controller, client, kVK_DownArrow, "\u{F701}")
-    controller.finishSyntheticConversion()
+    controller.finishSyntheticConversion(["何の人", "何のひと"])
     precondition(controller.hasCandidate)
     let chosen = client.markedText!
     precondition(chosen != "何の人")
     type("ka", in: controller, client)
-    check(client.document == chosen + "か" && client.markedText == "か", "selected alternate, next kana", client)
+    check(client.document == chosen + "か" && client.markedText == "か" && client.learned.map(\.candidate.text) == [chosen],
+          "selected alternate, next kana, learning", client)
 }
 
 do {
@@ -127,7 +140,80 @@ do {
     start(controller, client)
     type("ka", in: controller, client)
     controller.finishSyntheticConversion()
-    check(client.document == "何の人か" && client.markedText == "か", "pending result, next kana", client)
+    check(client.document == "何の人か" && client.markedText == "か" && client.learned.isEmpty,
+          "pending default, next kana, no learning", client)
+}
+
+do {
+    let (controller, client) = field()
+    start(controller, client)
+    send(controller, client, kVK_DownArrow, "\u{F701}")
+    type("ka", in: controller, client)
+    controller.finishSyntheticConversion(["何の人", "何のひと"])
+    check(client.document == "何のひとか" && client.markedText == "か"
+          && client.learned.map(\.candidate.text) == ["何のひと"], "pending selection, next kana, learning", client)
+}
+
+do {
+    let (controller, client) = field()
+    startSplit(controller, client)
+    precondition(client.learned.isEmpty)
+    send(controller, client, kVK_Return, "\r")
+    controller.finishSyntheticConversion(["映る", "移る"])
+    let first = CandidateSelection(candidate: .init(reading: "かな", text: "仮名"), context: "")
+    let second = CandidateSelection(candidate: .init(reading: "うつる", text: "映る"), context: "仮名")
+    check(client.document == "仮名映る" && client.markedText == nil && client.learned == [first, second],
+          "confirm two default segments while final result is pending", client)
+}
+
+do {
+    let (controller, client) = field()
+    startSplit(controller, client)
+    type("ka", in: controller, client)
+    controller.finishSyntheticConversion(["映る", "移る"])
+    check(client.document == "仮名映るか" && client.markedText == "か" && client.learned.map(\.candidate.text) == ["仮名"],
+          "next kana learns the accepted segment, not the untouched default", client)
+}
+
+do {
+    let (controller, client) = field()
+    startSplit(controller, client)
+    controller.finishSyntheticConversion(["映る", "移る"])
+    send(controller, client, kVK_DownArrow, "\u{F701}")
+    send(controller, client, kVK_LeftArrow, "\u{F702}")
+    controller.finishSyntheticConversion(["仮名", "佳奈"])
+    send(controller, client, kVK_DownArrow, "\u{F701}")
+    type("ka", in: controller, client)
+    check(client.document == "佳奈移るか" && client.markedText == "か" && client.learned.map(\.candidate.text) == ["佳奈", "移る"]
+          && client.learned.last?.context == "佳奈", "learning uses the final left segment after revisiting it", client)
+}
+
+do {
+    let (controller, client) = field()
+    startSplit(controller, client)
+    send(controller, client, kVK_Return, "\r")
+    controller.finishSyntheticConversion([])
+    check(client.document == "仮名うつる" && client.markedText == nil && client.learned.map(\.candidate.text) == ["仮名"],
+          "missing result does not learn the fallback kana", client)
+}
+
+do {
+    let (controller, client) = field()
+    startSplit(controller, client)
+    send(controller, client, kVK_Escape, "\u{1B}")
+    controller.finishSyntheticConversion(["映る"])
+    send(controller, client, kVK_Return, "\r")
+    check(client.document == "かなうつる" && client.markedText == nil && client.learned.isEmpty,
+          "cancel discards pending segment learning", client)
+}
+
+do {
+    let (controller, client) = field()
+    startSplit(controller, client)
+    controller.finishSyntheticConversion(["映る"])
+    controller.commitComposition(client)
+    check(client.document == "仮名映る" && client.markedText == nil && client.learned.isEmpty,
+          "system-forced commit does not learn", client)
 }
 
 do {

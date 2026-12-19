@@ -58,9 +58,15 @@ struct ConversionRequest: Equatable {
     var punctuation = PunctuationPreferences()
     var alternateReading: String? = nil
     var preeditKeys: String? = nil
+    var typoKeys: String? = nil
 
     var modelReading: String { String(reading.map(PunctuationPreferences().glyph)) }
     var alternateModelReading: String? { alternateReading.map { String($0.map(PunctuationPreferences().glyph)) } }
+
+    func correctionSuggestions() -> [String] {
+        guard let typoKeys, let lexicon = ReadingLexicon.shared else { return [] }
+        return lexicon.suggestions(for: typoKeys, original: reading, alternate: alternateReading)
+    }
 }
 
 enum NumberWidth: String {
@@ -145,6 +151,10 @@ struct PunctuationPreferences: Equatable {
 }
 
 struct Composition {
+    enum Learning {
+        case none, selected, confirmedSegment
+    }
+
     private struct Part {
         var reading: String
         var chosen: String? = nil
@@ -169,16 +179,18 @@ struct Composition {
     private(set) var request: ConversionRequest?
     private(set) var displayedRequest: ConversionRequest?
     private var ordinaryCandidates: [String] = []
+    private var correctionCandidates: Set<String> = []
     private var alternateCandidate: String?
     private var characterForms: [LiteralCandidate] = []
     private(set) var showingCharacterForms = false
     private var ordinarySelection = 0
     private(set) var selection = 0
     private(set) var commitWhenReady = false
-    private(set) var learnOnDeferredCommit = false
+    private(set) var deferredLearning: Learning = .none
     private(set) var requestedIndex: Int?
     private var pendingMovement = 0
     private var choseCandidate = false
+    private var hasConversionResult = false
     private var ranges: ConversionRanges?
 
     var hasConversionRanges: Bool { ranges != nil }
@@ -187,8 +199,10 @@ struct Composition {
         displayedRequest.map { $0.localCandidates == nil || $0.latin != nil } ?? false
     }
     var candidate: String? { candidates.isEmpty ? nil : candidates[selection] }
-    private var activeChoice: CandidateSelection? {
-        guard choseCandidate, !showingCharacterForms, let candidate, let displayedRequest else { return nil }
+    private func activeChoice(acceptDefault: Bool = false) -> CandidateSelection? {
+        guard choseCandidate || (acceptDefault && hasConversionResult),
+              !showingCharacterForms, let candidate, !correctionCandidates.contains(candidate),
+              let displayedRequest else { return nil }
         let primary = displayedRequest.reading
         var reading = primary
         if let alternate = displayedRequest.alternateReading, displayedRequest.preeditKeys != nil {
@@ -203,13 +217,19 @@ struct Composition {
         guard let entry = CandidateHistory.candidate(candidate, for: displayedRequest, reading: reading) else { return nil }
         return CandidateSelection(candidate: entry, context: displayedRequest.context, preeditKeys: displayedRequest.preeditKeys)
     }
-    var choicesToLearn: [CandidateSelection] {
-        if let ranges {
-            return ranges.parts.enumerated().compactMap { index, part in
-                index == ranges.active ? activeChoice : part.learnedChoice
-            }
+    func choicesToLearn(_ learning: Learning) -> [CandidateSelection] {
+        guard learning != .none else { return [] }
+        guard let ranges else { return activeChoice().map { [$0] } ?? [] }
+        var context = ranges.original.context
+        return ranges.parts.enumerated().compactMap { index, part in
+            let displayed = index == ranges.active ? candidate : nil
+            let choice = displayed == nil ? part.learnedChoice : activeChoice(acceptDefault: learning == .confirmedSegment)
+            // An earlier segment may have changed since this choice was displayed.
+            defer { context += displayed ?? part.text }
+            guard let choice else { return nil }
+            let left = String(String.UnicodeScalarView(context.unicodeScalars.suffix(64)))
+            return CandidateSelection(candidate: choice.candidate, context: left, preeditKeys: choice.preeditKeys)
         }
-        return activeChoice.map { [$0] } ?? []
     }
     var displayedPrefix: String {
         guard let request = displayedRequest else { return "" }
@@ -338,7 +358,7 @@ struct Composition {
         guard let active = ranges?.original ?? displayedRequest ?? request else { return false }
         let ending = trailingSymbols
         var restored = Composition()
-        if active.alternateReading != nil {
+        if active.alternateReading != nil || active.typoKeys != nil {
             restored.textPrefix = textPrefix
             restored.roman = roman
             restored.learnedSecondNReuse = learnedSecondNReuse
@@ -375,9 +395,11 @@ struct Composition {
         let typedLatin = String(asciiPrefix.reversed()) + roman
         let latin = typedLatin.contains(where: Self.isASCIILetter)
             ? LiteralCandidate(text: typedLatin, prefix: String(textPrefix.dropLast(asciiPrefix.count))) : nil
+        let typoKeys = textPrefix.isEmpty && Romaji.canCorrect(roman, reading: kana) ? roman : nil
         if let latin, kana.contains(where: Self.isASCIILetter) || (roman.isEmpty && !asciiPrefix.isEmpty) {
-            let local = ConversionRequest(prefix: latin.prefix, reading: String(text.dropFirst(latin.prefix.count)),
-                                          localCandidates: [latin.text], latin: latin)
+            var local = ConversionRequest(prefix: latin.prefix, reading: String(text.dropFirst(latin.prefix.count)),
+                                          latin: latin, typoKeys: typoKeys)
+            local.localCandidates = [latin.text] + local.correctionSuggestions()
             request = local
             return local
         }
@@ -408,7 +430,8 @@ struct Composition {
         }
         let next = ConversionRequest(prefix: prefix, reading: reading, context: left,
                                      localCandidates: Self.literalPunctuationCandidates(for: reading), latin: latin,
-                                     punctuation: punctuation, alternateReading: alternateReading, preeditKeys: preeditKeys)
+                                     punctuation: punctuation, alternateReading: alternateReading, preeditKeys: preeditKeys,
+                                     typoKeys: typoKeys)
         request = next
         return next
     }
@@ -445,7 +468,7 @@ struct Composition {
         guard var layout = ranges, layout.parts.indices.contains(layout.active + offset) else { return nil }
         if let candidate {
             layout.parts[layout.active].chosen = candidate
-            layout.parts[layout.active].learnedChoice = activeChoice
+            layout.parts[layout.active].learnedChoice = activeChoice(acceptDefault: offset > 0)
         }
         layout.active += offset
         return beginRangeConversion(layout)
@@ -456,11 +479,13 @@ struct Composition {
         resetPending()
         displayedRequest = nil
         ordinaryCandidates = []
+        correctionCandidates = []
         characterForms = []
         showingCharacterForms = false
         ordinarySelection = 0
         selection = 0
         choseCandidate = false
+        hasConversionResult = false
 
         let context = String(String.UnicodeScalarView((layout.original.context + layout.before).unicodeScalars.suffix(64)))
         let reading = layout.parts[layout.active].reading
@@ -503,6 +528,7 @@ struct Composition {
             return true
         }
         displayedRequest = completed
+        hasConversionResult = !results.isEmpty
         self.alternateCandidate = alternateCandidate
         var seen: Set<String> = []
         let defaults = completed.localCandidates == nil ? [completed.reading, Self.katakana(completed.reading)] : []
@@ -530,7 +556,7 @@ struct Composition {
         return true
     }
 
-    private static func katakana(_ reading: String) -> String {
+    fileprivate static func katakana(_ reading: String) -> String {
         String(String.UnicodeScalarView(reading.unicodeScalars.map { scalar in
             (0x3041...0x3096).contains(scalar.value) ? Unicode.Scalar(scalar.value + 0x60) ?? scalar : scalar
         }))
@@ -576,10 +602,19 @@ struct Composition {
         return !newCandidates.isEmpty
     }
 
+    mutating func addCorrections(_ results: [String], for completed: ConversionRequest) -> Bool {
+        guard displayedRequest == completed else { return false }
+        var seen = Set(ordinaryCandidates)
+        let newCandidates = results.filter { seen.insert($0).inserted }
+        correctionCandidates.formUnion(newCandidates)
+        ordinaryCandidates.append(contentsOf: newCandidates)
+        return !newCandidates.isEmpty
+    }
+
     private mutating func resetPending() {
         request = nil
         commitWhenReady = false
-        learnOnDeferredCommit = false
+        deferredLearning = .none
         requestedIndex = nil
         pendingMovement = 0
     }
@@ -590,10 +625,10 @@ struct Composition {
         return true
     }
 
-    mutating func deferCommit(at index: Int? = nil, learning: Bool = false) -> Bool {
+    mutating func deferCommit(at index: Int? = nil, learning: Learning = .none) -> Bool {
         guard request != nil else { return false }
         commitWhenReady = true
-        learnOnDeferredCommit = learning
+        deferredLearning = learning
         requestedIndex = index
         return true
     }
@@ -652,6 +687,43 @@ private final class ReadingLexicon {
     }
 
     deinit { sqlite3_close(connection) }
+
+    func suggestions(for keys: String, original: String, alternate: String?) -> [String] {
+        var statement: OpaquePointer?
+        let sql = "SELECT candidates FROM words WHERE reading = ?"
+        guard sqlite3_prepare_v2(connection, sql, -1, &statement, nil) == SQLITE_OK else { return [] }
+        defer { sqlite3_finalize(statement) }
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        func lookup(_ reading: String) -> [String] {
+            defer { sqlite3_reset(statement) }
+            guard sqlite3_bind_text(statement, 1, Composition.katakana(reading), -1, transient) == SQLITE_OK,
+                  sqlite3_step(statement) == SQLITE_ROW, let text = sqlite3_column_text(statement, 0) else { return [] }
+            return String(cString: text).split(separator: "\n").map(String.init)
+        }
+        let originals = [original, alternate].compactMap { $0 }
+        guard originals.allSatisfy({ lookup($0).isEmpty }) else { return [] }
+        let readings = Romaji.correctedReadings(keys, excluding: originals)
+        // The dictionary preserves the spelling order per reading but has no comparable frequency score.
+        // Prefer readings with more dictionary spellings, breaking ties by edit order.
+        func rankedWords(_ readings: [String]) -> [String] {
+            let matches = readings.enumerated().compactMap { index, reading -> (index: Int, words: [String])? in
+                let words = lookup(reading)
+                return words.isEmpty ? nil : (index, words)
+            }.sorted { lhs, rhs in
+                lhs.words.count == rhs.words.count ? lhs.index < rhs.index : lhs.words.count > rhs.words.count
+            }
+            guard let best = matches.first else { return [] }
+            return Array(best.words.prefix(3)) + matches.dropFirst().compactMap { $0.words.first }
+        }
+        let transposed = rankedWords(readings.transposed)
+        let inserted = rankedWords(readings.inserted)
+        let removed = rankedWords(readings.removed)
+        // Retain the first transposition candidates and expose missing and extra keystrokes alongside them.
+        let ordered = Array(transposed.prefix(1)) + Array(inserted.prefix(1)) + Array(transposed.dropFirst().prefix(2))
+            + Array(removed.prefix(1)) + Array(inserted.dropFirst()) + Array(transposed.dropFirst(3)) + Array(removed.dropFirst())
+        var seen: Set<String> = []
+        return Array(ordered.filter { seen.insert($0).inserted }.prefix(5))
+    }
 
     func reading(of candidate: String, among readings: [String]) -> String? {
         let sql = "SELECT reading, candidates FROM words WHERE reading IN (?, ?)"
@@ -728,6 +800,51 @@ enum Romaji {
         "xtu": "っ", "xtsu": "っ", "ltu": "っ", "ltsu": "っ", "-": "ー",
     ]
     private static let vowels = "aiueo"
+
+    static func canCorrect(_ roman: String, reading: String) -> Bool {
+        (3...32).contains(roman.utf8.count) && roman.utf8.allSatisfy { (97...122).contains($0) }
+            && reading.unicodeScalars.contains { (0x3041...0x3096).contains($0.value) }
+    }
+
+    struct CorrectedReadings {
+        var transposed: [String] = []
+        var inserted: [String] = []
+        var removed: [String] = []
+    }
+
+    static func correctedReadings(_ roman: String, excluding original: [String]) -> CorrectedReadings {
+        var keys = Array(roman.utf8)
+        var seen = Set(original)
+        var readings = CorrectedReadings()
+        func correctedReading() -> String? {
+            let reading = kana(String(decoding: keys, as: UTF8.self), finalize: true)
+            guard !reading.utf8.contains(where: { (97...122).contains($0) }),
+                  seen.insert(reading).inserted else { return nil }
+            return reading
+        }
+        // One pair of neighboring keystrokes may have arrived in the opposite order.
+        for index in keys.indices.dropLast() where keys[index] != keys[index + 1] {
+            keys.swapAt(index, index + 1)
+            if let reading = correctedReading() { readings.transposed.append(reading) }
+            keys.swapAt(index, index + 1)
+        }
+        // Try one missing letter, including either end of the input.
+        for index in 0...keys.count {
+            keys.insert(97, at: index)
+            for letter in UInt8(97)...UInt8(122) {
+                keys[index] = letter
+                if let reading = correctedReading() { readings.inserted.append(reading) }
+            }
+            keys.remove(at: index)
+        }
+        // Also try removing one accidental extra keystroke.
+        for index in keys.indices {
+            let removed = keys.remove(at: index)
+            if let reading = correctedReading() { readings.removed.append(reading) }
+            keys.insert(removed, at: index)
+        }
+        return readings
+    }
 
     static func kana(_ roman: String, finalize: Bool, reuseSecondN: Bool = false) -> String {
         var remaining = roman[...]

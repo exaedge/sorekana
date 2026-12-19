@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 import sqlite3
@@ -5,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from ime import ConversionSession, EngineRegistry, dictionary_candidates
+from ime import ConversionSession, EngineRegistry, JapaneseEngine, Model, dictionary_candidates
 
 
 class StubEngine:
@@ -30,6 +31,7 @@ class DictionaryCandidatesTest(unittest.TestCase):
                 ("カイ", "会\n書い\n描い"),
                 ("アッ", "有っ\n遭っ\n会っ\n合っ\n逢っ\n遇っ"),
                 ("アッタ", "有った\n会った\n会った"),
+                ("ケントウ", "検討\n健闘\n見当\n剣闘\n献灯\n拳闘\n拳闘\n兼頭"),
                 ("デ", "出"),
                 ("デル", "出る"),
                 ("オ", "尾\n居\n折"),
@@ -48,11 +50,39 @@ class DictionaryCandidatesTest(unittest.TestCase):
         self.assertEqual(dictionary_candidates("ケッカガデナイ", ["結果がでない"]), ["結果が出ない"])
         self.assertEqual(dictionary_candidates("ソコニオナイ", ["そこにおない"]), [])
 
-    def test_prioritizes_exact_matches_and_caps_distinct_additions(self) -> None:
+    def test_prioritizes_exact_matches_and_caps_inflection_fill(self) -> None:
         self.assertEqual(
             dictionary_candidates("アッタ", ["有った", "有った"]),
             ["会った", "遭った", "合った", "逢った"],
         )
+
+    def test_keeps_all_distinct_exact_matches(self) -> None:
+        self.assertEqual(
+            dictionary_candidates("ケントウ", ["検討", "健闘", "検討"]),
+            ["見当", "剣闘", "献灯", "拳闘", "兼頭"],
+        )
+
+
+class CandidateConcurrencyTest(unittest.TestCase):
+    def test_limits_concurrency_and_preserves_candidate_order(self) -> None:
+        model = Model("unused.gguf", alternative_seeds=(9, 4, 15))
+        alternatives = ("帰還", "器官", "基幹")
+        candidates_by_seed: dict[int | None, str] = dict(zip(model.alternative_seeds, alternatives))
+        candidates_by_seed[None] = "期間"
+
+        def convert_stub(_runner, _weights, _prompt, *, seed, **_options):
+            return candidates_by_seed[seed]
+
+        for mode, prefix in (("alternatives", ()), ("all", ("期間",))):
+            with (
+                self.subTest(mode=mode),
+                patch("ime.convert", side_effect=convert_stub),
+                patch("ime.dictionary_candidates", return_value=["機関"]),
+                patch("ime.ThreadPoolExecutor", wraps=ThreadPoolExecutor) as executor,
+            ):
+                engine = JapaneseEngine(model, Path("unused-runner"), Path(model.filename), mode)
+                self.assertEqual(engine.convert("きかん", ""), prefix + alternatives + ("機関",))
+                executor.assert_called_once_with(max_workers=2)
 
 
 class ConversionSessionTest(unittest.TestCase):

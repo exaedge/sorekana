@@ -12,11 +12,11 @@ Sorekana is a Japanese input method (IME) for Apple Silicon Macs, developed by E
 
 ### Install from a package
 
-The public preview for Apple Silicon Macs is v0.2.4. The unsigned, unnotarized `.pkg` includes Python, the inference runtime, and the default kana-to-kanji model. Try it at your own risk.
+The public preview for Apple Silicon Macs is v0.2.10. The unsigned, unnotarized `.pkg` is an open-source developer preview and includes Python, the inference runtime, and the default kana-to-kanji model. The optional dictionary is not bundled. Try it at your own risk.
 
 Conversion with the bundled model was tested on macOS 27.3 after extracting the package. A fresh installation on another Mac has yet to be tested. The input source build targets macOS 15.0. Testing on macOS 15 is pending. [Requirements](docs/models.md#requirements)
 
-1. Download `Sorekana-0.2.4-macos-arm64.pkg` from the [v0.2.4 preview and SHA-256](https://github.com/exaedge/sorekana/releases/tag/v0.2.4) page and double-click to install.
+1. Download `Sorekana-0.2.10-macos-arm64.pkg` from the [v0.2.10 preview and SHA-256](https://github.com/exaedge/sorekana/releases/tag/v0.2.10) page and double-click to install.
 2. Open System Settings → Keyboard → Text Input → Edit → + and add Sorekana or それかな under Japanese. If it is missing from the list, log out and back in, then check again.
 3. Select Sorekana from the input menu. In TextEdit, type `henkann` and press Space to convert it to `変換`. Press Return to confirm.
 
@@ -24,17 +24,19 @@ If double-clicking does not open it, go to System Settings → Privacy & Securit
 
 ### Features and settings
 
-<img src="docs/assets/candidate-panel-reference.png" width="373" alt="Example of the conversion candidate list">
+<img src="docs/assets/candidate-panel-expanded.png" width="224" alt="Expanded two-column candidate list (synthetic example)">
 
 Try typing `nan'nohito` in the input source. Press Space to convert `なんのひと` to `何の人`, then press Return to confirm.
 
-- Press Space to see the first conversion, then press it again to open the candidate list. The optional dictionary adds more candidates.
+- Press Space to see the first conversion, then press it again to open the candidate list. The regular view shows up to nine candidates in one column. Use Show More to expand to two columns. Number keys select candidates, and Shift+Up or Shift+Down moves between groups.
+- Candidate ranking and display have been refined, with individual candidate highlighting in the two-column view. Customize the highlight and background colors in Settings.
 - Choose “Character Forms (→)” in the candidate list for alternatives including hiragana, katakana, and half-width or full-width Latin letters. Use Shift+Left or Shift+Right during conversion to adjust the conversion range.
-- Switch models and set number width and punctuation from Sorekana Settings in the input menu. [Add supported models](docs/models.md)
-- Enable candidate learning to prioritize confirmed choices in the same context. Learning history stays on your Mac, and you can delete individual entries from “Learning History…”.
+- Switch models and adjust number width, punctuation, candidate list colors, and other preferences in Sorekana Settings. Changes are saved automatically. [Add supported models](docs/models.md)
+- Enable candidate learning to prioritize confirmed choices in the same context. Learning also covers confirmed segments and explicitly selected candidates that are committed when you start typing the next characters. Learning history stays on your Mac, and you can delete individual entries from “Learning History…”.
+- With the optional dictionary installed, Sorekana offers more homophone candidates and suggestions that correct romaji typing mistakes. The dictionary is not included in the public preview installer. [Build and dictionary setup](#build-and-test-with-sample-input)
 - If you enable missing-candidate prompts, cancel the same conversion with Esc twice in quick succession at the same position and in the same context within a field. The third conversion opens the candidate list with a report button. Click it to save the reading as a draft on your Mac.
 
-To change the interface language, choose 日本語 or English under 表示言語 or Display language in Sorekana Settings, then save. The default is Japanese. The setting changes labels such as those in the settings and candidate windows. You can keep typing and converting Japanese with the same model in either interface language.
+To change the interface language, choose 日本語 or English under 表示言語 or Display language in Sorekana Settings. The default is Japanese. The setting changes labels such as those in the settings and candidate windows. You can keep typing and converting Japanese with the same model in either interface language.
 
 ## For developers
 
@@ -111,7 +113,7 @@ python3 tests/run_ja_conversion_cases.py --model kanakanji-edge-33m --output .lo
 
 ## Sorekana license
 
-Copyright 2026 ExaEdge. Sorekana's original source code, build scripts, public documentation, and synthetic tests are licensed under the Apache License 2.0. The official app and input menu icons are excluded. [LICENSE](LICENSE) · [License scope and third-party notices](THIRD_PARTY_NOTICES.md)
+Copyright 2026 ExaEdge. Sorekana's original source code, build scripts, public documentation, and synthetic tests are licensed under the Apache License 2.0. The official app icon, input menu icons, and ExaEdge logo are excluded. [LICENSE](LICENSE) · [License scope and third-party notices](THIRD_PARTY_NOTICES.md)
 
 ## Default model and runtime licenses
 

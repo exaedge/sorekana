@@ -24,7 +24,7 @@ DEFAULT_MODEL = "kanakanji-edge-33m"
 INPUT, OUTPUT, CONTEXT = "\uee00", "\uee01", "\uee02"
 MAX_READING = 128
 MAX_CONTEXT = 64
-MAX_DICTIONARY_CANDIDATES = 4
+INFLECTION_FILL_LIMIT = 4
 
 
 class ConversionEngine(Protocol):
@@ -181,14 +181,15 @@ def dictionary_candidates(reading: str, existing: list[str]) -> list[str]:
 
             candidates = [word for word in dict.fromkeys(lookup(reading)) if word not in seen]
             seen.update(candidates)
+            limit = max(len(candidates), INFLECTION_FILL_LIMIT)
             for surface in dict.fromkeys(existing):
-                if len(candidates) >= MAX_DICTIONARY_CANDIDATES:
+                if len(candidates) >= limit:
                     break
                 for word in inflected_spellings(reading, surface, lookup):
                     if word not in seen:
                         seen.add(word)
                         candidates.append(word)
-            return candidates[:MAX_DICTIONARY_CANDIDATES]
+            return candidates[:limit]
     except sqlite3.Error:
         return []
 
@@ -291,10 +292,10 @@ class JapaneseEngine:
         if self.candidate_mode == "worker":
             return (generate(threads=4, timeout=4),)
 
-        # Keep the deterministic first candidate and use a bounded CPU budget for alternatives.
+        # Limit concurrent inference to avoid timeouts under load.
         seeds = self.model.alternative_seeds
         include_primary = self.candidate_mode == "all"
-        with ThreadPoolExecutor(max_workers=len(seeds) + int(include_primary)) as pool:
+        with ThreadPoolExecutor(max_workers=2) as pool:
             primary = pool.submit(generate, threads=2) if include_primary else None
             alternatives = [pool.submit(generate, seed=seed, threads=2, timeout=2) for seed in seeds]
             results = [primary.result()] if primary is not None else []

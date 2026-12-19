@@ -14,6 +14,9 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     private let number = NSPopUpButton()
     private let period = NSPopUpButton()
     private let comma = NSPopUpButton()
+    private let theme = NSPopUpButton()
+    private let keyColor = NSColorWell()
+    private let baseColor = NSColorWell()
     private let learning = NSButton(checkboxWithTitle: InterfaceLanguage.current.text("settings.enable_learning"), target: nil, action: nil)
     private let historyButton = NSButton(title: InterfaceLanguage.current.text("settings.open_history"), target: nil, action: nil)
     private lazy var history = CandidateHistoryWindow()
@@ -21,8 +24,8 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     private let reportsButton = NSButton(title: InterfaceLanguage.current.text("settings.open_reports"), target: nil, action: nil)
     private lazy var reports = CandidateReportWindow()
     private let status = NSTextField(wrappingLabelWithString: "")
-    private let saveButton = NSButton(title: InterfaceLanguage.current.text("common.save"), target: nil, action: nil)
     private var savedPreferences: [String: String] = [:]
+    private var preferenceControls: [NSControl] { [language, model, number, period, comma, theme, keyColor, baseColor, learning, reportPrompts] }
 
     @MainActor
     static func openFromInputMenu() {
@@ -56,7 +59,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
 
     init() {
         let minimumWidth: CGFloat = 440
-        let height: CGFloat = CandidateReports.isAvailable ? 392 : 368
+        let height: CGFloat = CandidateReports.isAvailable ? 516 : 492
         let padding: CGFloat = 24
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: minimumWidth, height: height),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -83,9 +86,18 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             add("\(label)  \(style.period)", value: style.rawValue, to: period)
             add("\(label)  \(style.comma)", value: style.rawValue, to: comma)
         }
-        let fields = [(InterfaceLanguage.current.text("settings.interface_language"), language),
+        for preset in CandidateTheme.allCases { add(preset.title, value: preset.rawValue, to: theme) }
+        for well in [keyColor, baseColor] {
+            well.colorWellStyle = .minimal
+            well.supportsAlpha = false
+            well.isContinuous = false
+        }
+        let fields: [(String, NSControl)] = [(InterfaceLanguage.current.text("settings.interface_language"), language),
                       (InterfaceLanguage.current.text("settings.model"), model), (InterfaceLanguage.current.text("settings.number_width"), number),
-                      (InterfaceLanguage.current.text("settings.period"), period), (InterfaceLanguage.current.text("settings.comma"), comma)]
+                      (InterfaceLanguage.current.text("settings.period"), period), (InterfaceLanguage.current.text("settings.comma"), comma),
+                      (InterfaceLanguage.current.text("settings.candidate_theme"), theme),
+                      (InterfaceLanguage.current.text("settings.key_color"), keyColor),
+                      (InterfaceLanguage.current.text("settings.base_color"), baseColor)]
         let form = NSGridView(views: fields.map { title, button in
             button.setAccessibilityLabel(title)
             return [NSTextField(labelWithString: title), button]
@@ -107,11 +119,12 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         options.spacing = 8
         status.maximumNumberOfLines = 2
         status.textColor = .secondaryLabelColor
-        saveButton.target = self
-        saveButton.action = #selector(save(_:))
-        saveButton.keyEquivalent = "\r"
+        for control in preferenceControls {
+            control.target = self
+            control.action = #selector(savePreference(_:))
+        }
         let closeButton = NSButton(title: InterfaceLanguage.current.text("common.close"), target: window, action: #selector(NSWindow.performClose(_:)))
-        let buttons = NSStackView(views: [closeButton, saveButton])
+        let buttons = NSStackView(views: [closeButton])
         let versionLabel = NSTextField(labelWithString: "")
         if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
            let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
@@ -119,11 +132,27 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         }
         versionLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         versionLabel.textColor = .secondaryLabelColor
-        let websiteButton = NSButton(title: InterfaceLanguage.current.text("settings.exaedge_website"),
-                                     target: self, action: #selector(openExaEdgeWebsite(_:)))
+        let developerLabel = NSTextField(labelWithString: "Developed by")
+        developerLabel.font = versionLabel.font
+        developerLabel.textColor = .secondaryLabelColor
+        let websiteTitle = InterfaceLanguage.current.text("settings.exaedge_website")
+        let websiteButton = NSButton(title: websiteTitle, target: self, action: #selector(openExaEdgeWebsite(_:)))
         websiteButton.bezelStyle = .inline
         websiteButton.controlSize = .small
-        let footer = NSStackView(views: [versionLabel, websiteButton])
+        websiteButton.setAccessibilityLabel(websiteTitle)
+        websiteButton.toolTip = websiteTitle
+        if let logoURL = Bundle.main.url(forResource: "ExaEdgeLogo", withExtension: "svg"),
+           let logo = NSImage(contentsOf: logoURL), logo.size.width > 0 {
+            let width: CGFloat = 112
+            logo.size = NSSize(width: width, height: width * logo.size.height / logo.size.width)
+            logo.isTemplate = true
+            websiteButton.image = logo
+            websiteButton.imagePosition = .imageOnly
+            websiteButton.isBordered = false
+            websiteButton.contentTintColor = .labelColor
+            websiteButton.focusRingType = .exterior
+        }
+        let footer = NSStackView(views: [versionLabel, developerLabel, websiteButton])
         footer.orientation = .vertical
         footer.alignment = .leading
         footer.spacing = 4
@@ -158,7 +187,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
 
     func present(savedStatus: String? = nil) {
         if window?.isVisible != true {
-            if let savedStatus, saveButton.isEnabled { status.stringValue = InterfaceLanguage.current.text(savedStatus) }
+            if let savedStatus, !savedPreferences.isEmpty { status.stringValue = InterfaceLanguage.current.text(savedStatus) }
             window?.center()
         }
         showWindow(nil)
@@ -197,39 +226,68 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     private func loadPreferences() {
         do {
             let settings = try LocalConversion.settingsSnapshot()
-            select(settings["Model"] ?? LocalConversion.defaultModel, in: model)
-            select(settings["NumberWidth"] ?? "halfwidth", in: number)
-            select(settings["PeriodStyle"] ?? "japanese", in: period)
-            select(settings["CommaStyle"] ?? "japanese", in: comma)
-            learning.state = settings["CandidateLearning"] == "enabled" ? .on : .off
-            reportPrompts.state = settings[CandidateReports.promptSetting] == "enabled" ? .on : .off
+            savedPreferences = settings
+            displayPreferences(settings)
             savedPreferences = selectedPreferences()
             status.stringValue = InterfaceLanguage.current.text("settings.reselect_input_source")
-            saveButton.isEnabled = true
         } catch {
             status.stringValue = InterfaceLanguage.current.text("settings.load_failed")
-            saveButton.isEnabled = false
+            for control in preferenceControls { control.isEnabled = false }
         }
+    }
+
+    private func displayPreferences(_ settings: [String: String]) {
+        select(settings[InterfaceLanguage.setting] ?? InterfaceLanguage.current.rawValue, in: language)
+        select(settings["Model"] ?? LocalConversion.defaultModel, in: model)
+        select(settings["NumberWidth"] ?? "halfwidth", in: number)
+        select(settings["PeriodStyle"] ?? "japanese", in: period)
+        select(settings["CommaStyle"] ?? "japanese", in: comma)
+        displayPalette(settings)
+        learning.state = settings["CandidateLearning"] == "enabled" ? .on : .off
+        reportPrompts.state = settings[CandidateReports.promptSetting] == "enabled" ? .on : .off
+    }
+
+    private func displayPalette(_ settings: [String: String]) {
+        let palette = CandidatePalette(settings: settings)
+        select(palette.theme.rawValue, in: theme)
+        keyColor.color = palette.key
+        baseColor.color = palette.base
     }
 
     private func selectedPreferences() -> [String: String] {
         let fields = [(InterfaceLanguage.setting, language), ("Model", model),
-                      ("NumberWidth", number), ("PeriodStyle", period), ("CommaStyle", comma)]
+                      ("NumberWidth", number), ("PeriodStyle", period), ("CommaStyle", comma), (CandidateTheme.setting, theme)]
         var preferences = ["CandidateLearning": learning.state == .on ? "enabled" : "disabled"]
         if CandidateReports.isAvailable {
             preferences[CandidateReports.promptSetting] = reportPrompts.state == .on ? "enabled" : "disabled"
         }
         for (key, button) in fields { preferences[key] = button.selectedItem?.representedObject as? String }
+        if preferences[CandidateTheme.setting] == CandidateTheme.custom.rawValue {
+            preferences[CandidateTheme.keySetting] = CandidatePalette.hex(keyColor.color)
+            preferences[CandidateTheme.baseSetting] = CandidatePalette.hex(baseColor.color)
+        } else {
+            preferences[CandidateTheme.keySetting] = savedPreferences[CandidateTheme.keySetting]
+            preferences[CandidateTheme.baseSetting] = savedPreferences[CandidateTheme.baseSetting]
+        }
         return preferences
     }
 
-    @objc private func save(_ sender: Any?) {
+    @objc private func savePreference(_ sender: Any?) {
+        guard !savedPreferences.isEmpty else { return }
+        if (sender as? NSControl) === theme {
+            var selection = savedPreferences
+            selection[CandidateTheme.setting] = theme.selectedItem?.representedObject as? String
+            displayPalette(selection)
+        } else if (sender as? NSControl) === keyColor || (sender as? NSControl) === baseColor {
+            select(CandidateTheme.custom.rawValue, in: theme)
+        }
         let preferences = selectedPreferences()
         let changes = preferences.filter { savedPreferences[$0.key] != $0.value }
+        guard !changes.isEmpty else { return }
         let typingStyleChanged = ["NumberWidth", "PeriodStyle", "CommaStyle"].contains { changes[$0] != nil }
         let savedStatus = typingStyleChanged ? "settings.saved_reselect_input_source" : "settings.saved"
         do {
-            if !changes.isEmpty { try LocalConversion.saveSettings(changes) }
+            try LocalConversion.saveSettings(changes)
             savedPreferences = preferences
             if changes["CandidateLearning"] != nil { CandidateHistory.notifyPreeditChange() }
             if let selectedLanguage = changes[InterfaceLanguage.setting].flatMap(InterfaceLanguage.init(rawValue:)) {
@@ -244,8 +302,10 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             }
             status.stringValue = InterfaceLanguage.current.text(savedStatus)
         } catch ConversionError.unavailable {
+            displayPreferences(savedPreferences)
             status.stringValue = InterfaceLanguage.current.text("settings.missing_model")
         } catch {
+            displayPreferences(savedPreferences)
             status.stringValue = InterfaceLanguage.current.text("settings.save_failed")
         }
     }

@@ -9,6 +9,16 @@
 "settings.number_width" = "数字幅";
 "settings.period" = "句点";
 "settings.comma" = "読点";
+"settings.candidate_theme" = "候補一覧のテーマ";
+"settings.key_color" = "キーカラー（選択色）";
+"settings.base_color" = "ベースカラー（背景色）";
+"theme.system" = "Sorekana（デフォルト）";
+"theme.facet" = "Facet";
+"theme.ledger" = "Ledger";
+"theme.signal" = "Signal";
+"theme.atlas" = "Atlas";
+"theme.studio" = "Studio";
+"theme.custom" = "カスタム";
 "settings.punctuation_japanese" = "和文";
 "settings.enable_learning" = "候補学習を有効にする";
 "settings.open_history" = "学習履歴…";
@@ -16,7 +26,7 @@
 "settings.open_reports" = "変換報告の下書き…";
 "settings.version" = "バージョン %1$@（ビルド %2$@）";
 "settings.exaedge_website" = "ExaEdgeサイト";
-"settings.reselect_input_source" = "数字幅と句読点は、保存後に入力ソースを選び直すと反映されます。";
+"settings.reselect_input_source" = "設定は自動保存されます。数字幅と句読点は入力ソースを選び直すと反映されます。";
 "settings.load_failed" = "設定を読み込めませんでした。settings.plist を確認してください。";
 "settings.saved" = "保存しました。";
 "settings.saved_reselect_input_source" = "保存しました。数字幅と句読点は、入力ソースを選び直すと反映されます。";
@@ -48,6 +58,7 @@
 "reports.export_failed" = "報告を書き出せませんでした。";
 
 "candidates.title" = "変換候補";
+"candidates.expand" = "さらに表示";
 "candidates.back_to_conversion" = "変換候補に戻る（←）";
 "candidates.character_forms" = "文字種";
 "candidates.character_forms_shortcut" = "文字種（→）";

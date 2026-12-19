@@ -2,7 +2,8 @@
 
 Run from the repository with python3 tests/run_implicit_commit.py. Requires
 the macOS SDK and Swift compiler. Uses a fixed model response and a mock
-text field, and runs with an empty temporary settings directory.
+text field. A test probe captures the choices sent to candidate history,
+and settings are read from an empty temporary directory.
 """
 
 import os
@@ -28,6 +29,7 @@ def controller_for_test(source):
                           "let client = probe ?? client() else { clear(); return }")
     source = replace_once(source, "private func refreshCandidateWindow(in client: IMKTextInput) {",
                           "private func refreshCandidateWindow(in client: IMKTextInput) {\n        if probe != nil { return }")
+    source = replace_once(source, "CandidateHistory.record(choices)", "probe?.learned.append(contentsOf: choices)")
     # The test decides when each model response arrives.
     start = source.index("    private func startQueuedConversion() {")
     end = source.index("    private func primaryFinished(", start)

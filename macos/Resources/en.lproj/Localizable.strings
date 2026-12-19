@@ -9,6 +9,16 @@
 "settings.number_width" = "Digit width";
 "settings.period" = "Period";
 "settings.comma" = "Comma";
+"settings.candidate_theme" = "Candidate theme";
+"settings.key_color" = "Key color (selection)";
+"settings.base_color" = "Base color (background)";
+"theme.system" = "Sorekana (Default)";
+"theme.facet" = "Facet";
+"theme.ledger" = "Ledger";
+"theme.signal" = "Signal";
+"theme.atlas" = "Atlas";
+"theme.studio" = "Studio";
+"theme.custom" = "Custom";
 "settings.punctuation_japanese" = "Japanese";
 "settings.enable_learning" = "Enable candidate learning";
 "settings.open_history" = "Learning History…";
@@ -16,7 +26,7 @@
 "settings.open_reports" = "Conversion Report Drafts…";
 "settings.version" = "Version %1$@ (build %2$@)";
 "settings.exaedge_website" = "ExaEdge website";
-"settings.reselect_input_source" = "After saving, reselect Sorekana to apply changes to digit width and punctuation.";
+"settings.reselect_input_source" = "Settings are saved automatically. Reselect Sorekana to apply changes to digit width and punctuation.";
 "settings.load_failed" = "Couldn’t load settings. Check settings.plist.";
 "settings.saved" = "Settings saved.";
 "settings.saved_reselect_input_source" = "Settings saved. Reselect Sorekana to apply changes to digit width and punctuation.";
@@ -48,6 +58,7 @@
 "reports.export_failed" = "Couldn’t export reports.";
 
 "candidates.title" = "Conversion Candidates";
+"candidates.expand" = "Show More";
 "candidates.back_to_conversion" = "Back to Candidates (←)";
 "candidates.character_forms" = "Character Forms";
 "candidates.character_forms_shortcut" = "Character Forms (→)";

@@ -44,11 +44,13 @@ enum CandidateHistory {
 
     static func record(_ choices: [CandidateSelection]) {
         guard !choices.isEmpty else { return }
+        let day = String(Int(Date().timeIntervalSince1970 / 86_400))
         queue.async {
             guard isEnabled, let database = try? openDatabase() else { return }
             do {
                 try database.transaction {
                     var seen: Set<[String]> = []
+                    var seenLong: Set<[String]> = []
                     var seenPreedit: Set<[String]> = []
                     for choice in choices {
                         let reading = choice.candidate.reading
@@ -56,17 +58,36 @@ enum CandidateHistory {
                         let key = [reading, text, database.contextKey(choice.context)]
                         if seen.insert(key).inserted {
                             try database.run("""
-                                INSERT INTO choices (reading, candidate, context, uses) VALUES (?, ?, ?, 1)
-                                ON CONFLICT (reading, candidate, context) DO UPDATE SET uses = MIN(uses + 1, 10000)
-                                """, bindings: key)
+                                INSERT INTO choices (reading, candidate, context, uses, observed_uses, first_observed_day, last_used_day)
+                                VALUES (?, ?, ?, 1, 1, ?4, ?4)
+                                ON CONFLICT (reading, candidate, context) DO UPDATE SET
+                                    uses = MIN(uses + 1, 10000), observed_uses = observed_uses + 1,
+                                    first_observed_day = MIN(COALESCE(first_observed_day, excluded.first_observed_day), excluded.first_observed_day),
+                                    last_used_day = MAX(COALESCE(last_used_day, excluded.last_used_day), excluded.last_used_day)
+                                """, bindings: key + [day])
+                        }
+                        let longKey = key + [database.contextKey8(choice.context)]
+                        if seenLong.insert(longKey).inserted {
+                            try database.run("""
+                                INSERT INTO choice_contexts8 (reading, candidate, context3, context8, uses, first_observed_day, last_used_day)
+                                VALUES (?, ?, ?, ?, 1, ?5, ?5)
+                                ON CONFLICT (reading, candidate, context3, context8) DO UPDATE SET
+                                    uses = uses + 1,
+                                    first_observed_day = MIN(first_observed_day, excluded.first_observed_day),
+                                    last_used_day = MAX(last_used_day, excluded.last_used_day)
+                                """, bindings: longKey + [day])
                         }
                         if let keys = choice.preeditKeys {
                             let binding = [keys, preeditContextKey(choice.context, using: database.key), reading, text]
                             guard seenPreedit.insert(binding).inserted else { continue }
                             try database.run("""
-                                INSERT INTO preedit_choices (keys, context, reading, candidate, uses) VALUES (?, ?, ?, ?, 1)
-                                ON CONFLICT (keys, context, reading, candidate) DO UPDATE SET uses = MIN(uses + 1, 10000)
-                                """, bindings: binding)
+                                INSERT INTO preedit_choices (keys, context, reading, candidate, uses, observed_uses, first_observed_day, last_used_day)
+                                VALUES (?, ?, ?, ?, 1, 1, ?5, ?5)
+                                ON CONFLICT (keys, context, reading, candidate) DO UPDATE SET
+                                    uses = MIN(uses + 1, 10000), observed_uses = observed_uses + 1,
+                                    first_observed_day = MIN(COALESCE(first_observed_day, excluded.first_observed_day), excluded.first_observed_day),
+                                    last_used_day = MAX(COALESCE(last_used_day, excluded.last_used_day), excluded.last_used_day)
+                                """, bindings: binding + [day])
                         }
                     }
                 }
@@ -199,6 +220,7 @@ enum CandidateHistory {
             do {
                 sqlite3_busy_timeout(connection, 150)
                 try Self.run(connection, "PRAGMA secure_delete = ON")
+                try Self.run(connection, "BEGIN IMMEDIATE")
                 try Self.run(connection, """
                     CREATE TABLE IF NOT EXISTS choices (
                         reading TEXT NOT NULL, candidate TEXT NOT NULL, context TEXT NOT NULL, uses INTEGER NOT NULL,
@@ -212,6 +234,23 @@ enum CandidateHistory {
                         uses INTEGER NOT NULL, PRIMARY KEY (keys, context, reading, candidate)
                     ) WITHOUT ROWID
                     """)
+                try Self.addObservationColumns(connection, table: "choices",
+                                               key: "reading = NEW.reading AND candidate = NEW.candidate AND context = NEW.context")
+                try Self.addObservationColumns(connection, table: "preedit_choices",
+                                               key: "keys = NEW.keys AND context = NEW.context AND reading = NEW.reading AND candidate = NEW.candidate")
+                try Self.run(connection, """
+                    CREATE TABLE IF NOT EXISTS choice_contexts8 (
+                        reading TEXT NOT NULL, candidate TEXT NOT NULL, context3 TEXT NOT NULL, context8 TEXT NOT NULL,
+                        uses INTEGER NOT NULL, first_observed_day INTEGER NOT NULL, last_used_day INTEGER NOT NULL,
+                        PRIMARY KEY (reading, candidate, context3, context8)
+                    ) WITHOUT ROWID
+                    """)
+                // Keep deletion compatible with earlier versions that only delete from choices.
+                try Self.run(connection, """
+                    CREATE TRIGGER IF NOT EXISTS choice_contexts8_delete AFTER DELETE ON choices BEGIN
+                        DELETE FROM choice_contexts8 WHERE reading = OLD.reading AND candidate = OLD.candidate AND context3 = OLD.context;
+                    END
+                    """)
                 try Self.run(connection, "INSERT OR IGNORE INTO context_key VALUES (1, randomblob(32))")
                 var secret = Data()
                 try Self.run(connection, "SELECT value FROM context_key WHERE id = 1") { row in
@@ -220,15 +259,33 @@ enum CandidateHistory {
                     }
                 }
                 guard secret.count == 32 else { throw ConversionError.unavailable }
+                try Self.run(connection, "COMMIT")
                 handle = connection
                 key = SymmetricKey(data: secret)
             } catch {
+                try? Self.run(connection, "ROLLBACK")
                 sqlite3_close(connection)
                 throw error
             }
         }
 
         deinit { sqlite3_close(handle) }
+
+        private static func addObservationColumns(_ connection: OpaquePointer, table: String, key: String) throws {
+            var columns: Set<String> = []
+            try run(connection, "PRAGMA table_info(\(table))") { row in _ = columns.insert(text(row, at: 1)) }
+            for (name, type) in [("observed_uses", "INTEGER NOT NULL DEFAULT 0"),
+                                 ("first_observed_day", "INTEGER"), ("last_used_day", "INTEGER")] where !columns.contains(name) {
+                try run(connection, "ALTER TABLE \(table) ADD COLUMN \(name) \(type)")
+            }
+            // Older versions can change uses without recording a date. Mark its recency as unknown.
+            try run(connection, """
+                CREATE TRIGGER IF NOT EXISTS \(table)_legacy_update AFTER UPDATE OF uses ON \(table)
+                WHEN NEW.observed_uses = OLD.observed_uses AND NEW.last_used_day IS NOT NULL BEGIN
+                    UPDATE \(table) SET last_used_day = NULL WHERE \(key);
+                END
+                """)
+        }
 
         func preeditReadings() throws -> [String: [String: String]] {
             var winners: [String: [String: [String]]] = [:]
@@ -257,6 +314,13 @@ enum CandidateHistory {
 
         func contextKey(_ context: String) -> String {
             let ending = context.precomposedStringWithCanonicalMapping.trimmingCharacters(in: .whitespacesAndNewlines).suffix(3)
+            guard !ending.isEmpty else { return "" }
+            let digest = HMAC<SHA256>.authenticationCode(for: Data(ending.utf8), using: key)
+            return Data(digest).base64EncodedString()
+        }
+
+        func contextKey8(_ context: String) -> String {
+            let ending = context.precomposedStringWithCanonicalMapping.trimmingCharacters(in: .whitespacesAndNewlines).suffix(8)
             guard !ending.isEmpty else { return "" }
             let digest = HMAC<SHA256>.authenticationCode(for: Data(ending.utf8), using: key)
             return Data(digest).base64EncodedString()

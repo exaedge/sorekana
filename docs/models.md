@@ -12,13 +12,15 @@
 | CLI・入力ソース / CLI and input source | Python 3.14推奨 / recommended、`llama-completion` from `llama.cpp` |
 | 入力ソースのビルド / Build tools | Icon Composer形式に対応したXcode / Xcode with Icon Composer support |
 | 入力ソースのビルド設定 / Input source deployment target | macOS 15.0 |
-| 変換を実機で検証した最古のバージョン / Earliest macOS version tested for conversion | macOS 27.2.1 |
+| 変換を実機で検証した最古のバージョン / Earliest macOS version tested for conversion | macOS 27.2 |
 
-macOS 15.xでの実機検証は未実施。 / Testing on macOS 15.x is pending.
+macOS 15での実機検証は未実施。 / Testing on macOS 15 is pending.
 
 ## Python runtime
 
-macOS 27.2.1でPython 3.14.10を使いCLIの変換と入力ソースの自己テストを確認した。インストーラ版の入力ソースは既定で同梱Pythonを使う。ソースビルド版は明示設定がなければ `/usr/bin/python3` を使う。この検証機の `/usr/bin/python3` は3.9.6で、Python 3.9の上流サポートは2025年10月31日に終了した。 / CLI conversion and the input source self-test passed on macOS 27.2.1 with Python 3.14.10. The installer’s input source uses bundled Python by default. A build from source uses `/usr/bin/python3` unless configured otherwise. On the test Mac, `/usr/bin/python3` was version 3.9.6. Upstream support for Python 3.9 ended on October 31, 2025. [Pythonのサポート状況 / Python version status](https://devguide.python.org/versions/)
+公開試用版 v0.2.10 はmacOS 27.3で展開し、同梱のPython 3.14.11と既定モデルの変換を確認した。 / The v0.2.10 preview was extracted on macOS 27.3 and conversion was verified with the bundled Python 3.14.11 and default model.
+
+macOS 27.2でPython 3.14.10を使いCLIの変換と入力ソースの自己テストを確認した。インストーラ版の入力ソースは既定で同梱Pythonを使う。ソースビルド版は明示設定がなければ `/usr/bin/python3` を使う。この検証機の `/usr/bin/python3` は3.9.6で、Python 3.9の上流サポートは2025年10月31日に終了した。 / CLI conversion and the input source self-test passed on macOS 27.2 with Python 3.14.10. The installer’s input source uses bundled Python by default. A build from source uses `/usr/bin/python3` unless configured otherwise. On the test Mac, `/usr/bin/python3` was version 3.9.6. Upstream support for Python 3.9 ended on October 31, 2025. [Pythonのサポート状況 / Python version status](https://devguide.python.org/versions/)
 
 入力ソースで別途入れたPython 3.14を使うには、`python3.14` がターミナルで実行できる状態で、次を実行する。 / To use Python 3.14 in the input source, run the following once `python3.14` is available in your terminal.
 
@@ -76,7 +78,7 @@ cp -n "$weights" "$assets/models/"
 
 1. `models/` では表のファイル名を使う。インストーラ版は同梱の `llama-completion` を使える。ソースビルドのZIPでは、`runtime/` に `llama-completion` とその同梱ライブラリを配置する。
 2. 入力メニューでSorekanaを選び、「Sorekana 設定…」または「それかな 設定…」を開く。
-3. モデルを選んで保存し、テキスト欄で `henkan'notesuto` と入力してSpaceで変換する。設定は次の変換から反映される。
+3. モデルを選ぶと設定が自動保存される。テキスト欄で `henkan'notesuto` と入力してSpaceで変換する。設定は次の変換から反映される。
 
 「表示言語」はSorekanaの画面表示を切り替える設定で、モデル選択とは独立している。 / Use Display language to change the interface labels. Model selection is a separate setting.
 

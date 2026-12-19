@@ -22,6 +22,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 /usr/bin/plutil -lint "$source_dir/Info.plist" >&2
 cp "$source_dir/Info.plist" "$app/Contents/Info.plist"
 cp "$project/ime.py" "$project/LICENSE" "$project/THIRD_PARTY_NOTICES.md" "$app/Contents/Resources/"
+cp "$source_dir/Resources/ExaEdgeLogo.svg" "$app/Contents/Resources/ExaEdgeLogo.svg"
 for locale in en ja; do
     mkdir "$app/Contents/Resources/$locale.lproj"
     for table in InfoPlist Localizable; do

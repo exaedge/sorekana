@@ -14,6 +14,11 @@ struct CandidateSelection: Equatable {
 }
 
 enum CandidateHistory {
+    struct Ranking {
+        let candidates: [String]
+        let hasLearnedPreference: Bool
+    }
+
     private static let queue = DispatchQueue(label: "Local-IME.candidate-history", qos: .userInitiated)
     private static var database: Database?
     private static let preeditChanged = Notification.Name("com.exaedge.inputmethod.local-ime.preedit-learning-changed")
@@ -139,9 +144,14 @@ enum CandidateHistory {
     }
 
     static func ranking(for request: ConversionRequest, primary: String) -> [String] {
-        guard canLearn(request) else { return [primary] }
+        rankedConversion(for: request, primary: primary).candidates
+    }
+
+    static func rankedConversion(for request: ConversionRequest, primary: String) -> Ranking {
+        let unlearned = Ranking(candidates: [primary], hasLearnedPreference: false)
+        guard canLearn(request) else { return unlearned }
         return queue.sync {
-            guard isEnabled, let database = try? openDatabase() else { return [primary] }
+            guard isEnabled, let database = try? openDatabase() else { return unlearned }
             let context3 = database.contextKey(request.context)
             let context8 = database.contextKey8(request.context)
             var exact: [String] = []
@@ -164,17 +174,17 @@ enum CandidateHistory {
                         else { other.append(value) }
                     }
             } catch {
-                return [primary]
+                return unlearned
             }
             // A confirmed, unambiguous long match outranks the model. Short
             // matches (including old histories) are used only without a long match.
             if exact.count == 1 {
-                return [exact[0], primary] + fallback + other
+                return Ranking(candidates: [exact[0], primary] + fallback + other, hasLearnedPreference: true)
             }
             if exact.isEmpty, fallback.count == 1 {
-                return [fallback[0], primary] + other
+                return Ranking(candidates: [fallback[0], primary] + other, hasLearnedPreference: true)
             }
-            return [primary] + exact + fallback + other
+            return Ranking(candidates: [primary] + exact + fallback + other, hasLearnedPreference: false)
         }
     }
 

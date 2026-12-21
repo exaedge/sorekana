@@ -4,7 +4,7 @@
 
 ## Core ML
 
-v0.3.0のmacOS既定は `kanakanji-encdec-35m` のCore ML INT8。変換時のPythonとllama.cppは不要。 / The macOS v0.3.0 defaults to `kanakanji-encdec-35m` with Core ML INT8. No Python or llama.cpp is required at inference time for this model.
+v0.3.1のmacOS既定は `kanakanji-encdec-35m` のCore ML INT8。変換時のPythonとllama.cppは不要。 / The macOS v0.3.1 defaults to `kanakanji-encdec-35m` with Core ML INT8. No Python or llama.cpp is required at inference time for this model.
 
 ソースからビルドする場合は、[固定版](https://huggingface.co/yuuki14202028/kanakanji-encdec-35m/tree/91a8f2751d3313e63143edbf1055d47b620fab87) のファイルを `.local/models/kanakanji-encdec-35m-91a8f275/` に取得し、開発用Python 3.13の隔離環境で `torch==2.16.0`、`coremltools==9.0`、`safetensors==0.8.0` を用意する。下記で固定版のSHA-256を照合し、Encoder・Decoder、語彙、ライセンスを生成する。 / For a source build, obtain the pinned model files in the indicated local directory and install those dependencies in an isolated Python 3.13 environment. The following validates SHA-256 digests and creates the encoder, decoder, tokenizer and license notices.
 
@@ -66,14 +66,14 @@ b266784179d9528b05762fa2b1721fddd9d928eddca3c4a8e6b10b6ead57dbdc  llama-b12974-b
 
 ## タイプミス判定（0.2.13以降） / Typo decisions (0.2.13 and later)
 
-v0.3.0の試用インストーラには8.6MのCore ML判定モデルと補正候補の生成に必要な拡張辞書を同梱する。ソースビルドでは `python3 tools/build_ja_lexicon.py` で辞書を生成する。重みと辞書データはGit管理外に置く。以下のローカル資材が揃っている場合、`macos/package.sh` がアプリに収録する。 / The v0.3.0 preview installer includes the 8.6M Core ML decision model and the extended dictionary required for candidate generation. For source builds, generate the dictionary with `python3 tools/build_ja_lexicon.py`. Model weights and dictionary data are kept outside Git. The build script embeds these local assets when available.
+v0.3.1の試用インストーラには8.6MのCore ML判定モデルと補正候補の生成に必要な拡張辞書を同梱する。ソースビルドでは `python3 tools/build_ja_lexicon.py` で辞書を生成する。重みと辞書データはGit管理外に置く。以下のローカル資材が揃っている場合、`macos/package.sh` がアプリに収録する。 / The v0.3.1 preview installer includes the 8.6M Core ML decision model and the extended dictionary required for candidate generation. For source builds, generate the dictionary with `python3 tools/build_ja_lexicon.py`. Model weights and dictionary data are kept outside Git. The build script embeds these local assets when available.
 
 - `.local/models/typo-decision-student-20261220/` — `student.mlpackage`, `tokenizer.bin`, `LICENSE`, `NOTICE.txt`
 - `.local/dictionaries/ja-lexicon/` — `words.sqlite3`, `NOTICE.txt`
 
 公開試用版の判定モデルはコンパイル済みで、モデル重みはソースリポジトリに含まれない。公開pkgを `pkgutil --expand-full` で展開し、ソースからビルドしたアプリの `Contents/Resources/` に配布物の `typo-decision/` ディレクトリをコピーして、アドホック署名をやり直せば、同じ判定資材を利用できる。 / The preview contains a compiled decision model. Model weights are outside the source repository. To reuse the same decision assets in a source build, expand the release package with `pkgutil --expand-full`, copy its entire `typo-decision/` directory into the built app’s `Contents/Resources/`, then reapply the ad hoc code signature.
 
-拡張辞書を用いると、判定モデルがない場合も補正候補の生成を利用できる。辞書のライセンス全文と加工内容は同梱の `ja-lexicon/NOTICE.txt` を参照。`SOREKANA_INCLUDE_DECISION=0` を指定したビルドでは判定モデルを同梱しない。 / The dictionary supports correction candidate generation even without the decision model. See the bundled `ja-lexicon/NOTICE.txt` for its full license terms and modifications. Set `SOREKANA_INCLUDE_DECISION=0` to omit the model from a source build.
+v0.3.1では通常変換と学習候補の後にタイプミス補正候補を追加し、判定モデルは補正候補内の順位付けに利用する。拡張辞書を用いると、判定モデルがない場合も補正候補の生成を利用できる。辞書のライセンス全文と加工内容は同梱の `ja-lexicon/NOTICE.txt` を参照。`SOREKANA_INCLUDE_DECISION=0` を指定したビルドでは判定モデルを同梱しない。 / Version 0.3.1 appends typo correction candidates after standard and learned candidates. The decision model ranks the correction suggestions. The dictionary supports correction candidate generation even without the decision model. See the bundled `ja-lexicon/NOTICE.txt` for its full license terms and modifications. Set `SOREKANA_INCLUDE_DECISION=0` to omit the model from a source build.
 
 ## CLIで試す
 

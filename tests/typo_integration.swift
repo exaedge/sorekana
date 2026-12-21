@@ -34,36 +34,45 @@ struct TypoIntegrationProbe {
             for key in fixture.keys { precondition(input.append(key)) }
             guard let request = input.beginConversion(context: { fixture.context }) else { fatalError("No conversion") }
             let start = DispatchTime.now().uptimeNanoseconds
-            let result = try LocalConversion.primaryQueue.sync { () -> (LocalConversion.PrimaryResult?, [String], String?) in
-                if let local = request.localCandidates { return (nil, local, nil) }
+            let result = try LocalConversion.primaryQueue.sync { () -> (LocalConversion.PrimaryResult?, [String], String?, Bool) in
+                if let local = request.localCandidates { return (nil, local, nil, false) }
                 let converted = try LocalConversion.primary(for: request)
-                let ranked = CandidateHistory.ranking(for: request, primary: converted.primary.text)
+                let ranking = CandidateHistory.rankedConversion(for: request, primary: converted.primary.text)
+                let ranked = ranking.candidates
                 let alternate = converted.alternate.flatMap { ranked.contains($0) ? nil : $0 }
-                return (converted.primary, Array(ranked.prefix(1)) + (alternate.map { [$0] } ?? []) + Array(ranked.dropFirst()), alternate)
+                return (converted.primary, Array(ranked.prefix(1)) + (alternate.map { [$0] } ?? []) + Array(ranked.dropFirst()), alternate, ranking.hasLearnedPreference)
             }
             let primary = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
+            let ordinary: Set<String>
+            if let candidate = result.0 {
+                precondition(input.finishConversion(request, candidates: result.1, alternateCandidate: result.2))
+                let alternatives = try LocalConversion.alternativesQueue.sync {
+                    (try LocalConversion.alternatives(for: request.modelReading, context: request.context, after: candidate),
+                     try LocalConversion.alternateAlternatives(after: candidate))
+                }
+                _ = input.addAlternatives(alternatives.0, for: request, alternate: alternatives.1)
+                ordinary = Set(input.candidates)
+            } else {
+                ordinary = Set(result.1.prefix(1))
+            }
             let decisionStart = DispatchTime.now().uptimeNanoseconds
             let pool = request.correctionPool(excluding: request.localCandidates == nil ? result.1 : Array(result.1.prefix(1)))
-            let preferred = result.1.first.map { TypoDecision.preferred(context: request.context, original: $0, pool: pool) } ?? []
+            let preferred = result.1.first.map {
+                TypoDecision.preferred(context: request.context, original: $0, pool: pool, hasLearnedPreference: result.3)
+            } ?? []
             let decision = Double(DispatchTime.now().uptimeNanoseconds - decisionStart) / 1_000_000
             if request.localCandidates != nil {
-                var seen = Set(result.1.prefix(1))
-                let rest = (preferred + Array(result.1.dropFirst()) + pool.candidates).filter { seen.insert($0).inserted }.prefix(30)
-                precondition(input.finishConversion(request, candidates: Array(result.1.prefix(1)) + rest, preferredCorrections: preferred))
+                precondition(input.finishConversion(request, candidates: Array(result.1.prefix(1)),
+                                                    initialCorrections: preferred + Array(result.1.dropFirst()) + pool.candidates))
             } else {
-                precondition(input.finishConversion(request, candidates: result.1, alternateCandidate: result.2, preferredCorrections: preferred))
-                guard let candidate = result.0 else { fatalError("Missing primary") }
-                let first = input.candidate
-                let alternatives = try LocalConversion.alternatives(for: request.modelReading, context: request.context, after: candidate)
-                _ = input.addAlternatives(alternatives, for: request)
-                _ = input.addCorrections(request.correctionSuggestions() + pool.candidates, for: request, limit: 30)
-                precondition(input.candidate == first)
+                _ = input.addCorrections(preferred + request.correctionSuggestions() + pool.candidates, for: request, limit: 30)
             }
             precondition(Set(input.candidates).count == input.candidates.count)
             guard let first = input.candidate else { fatalError("No candidate") }
+            precondition(first == result.1.first)
             let candidates = input.candidates
-            if preferred.contains(first) {
-                precondition(input.selectCandidate(first))
+            if let suggestion = preferred.first(where: { !ordinary.contains($0) && candidates.contains($0) }) {
+                precondition(input.selectCandidate(suggestion))
                 precondition(input.choicesToLearn(.selected).isEmpty)
             }
             precondition(input.cancelConversion())

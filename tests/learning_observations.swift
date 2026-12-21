@@ -59,6 +59,13 @@ struct LearningObservations {
         learn(a, first)
         precondition(rank(first).first == a.text)
         precondition(rank(novel).first == a.text) // Unique short fallback.
+        // Learning must be distinguishable even when the model already agrees.
+        let matching = CandidateHistory.rankedConversion(
+            for: ConversionRequest(prefix: "", reading: a.reading, context: first), primary: a.text)
+        let fallback = CandidateHistory.rankedConversion(
+            for: ConversionRequest(prefix: "", reading: a.reading, context: novel), primary: a.text)
+        precondition(matching.candidates.first == a.text && matching.hasLearnedPreference)
+        precondition(fallback.candidates.first == a.text && fallback.hasLearnedPreference)
         learn(b, second, count: 8)
         precondition(rank(first).first == a.text) // Stronger short history must not win.
         precondition(rank(second).first == b.text)
@@ -66,6 +73,9 @@ struct LearningObservations {
         precondition(rank("無関係な左文脈").first == c.text)
         learn(b, first)
         precondition(rank(first).first == c.text) // Ambiguous exact context.
+        let ambiguous = CandidateHistory.rankedConversion(
+            for: ConversionRequest(prefix: "", reading: a.reading, context: first), primary: c.text)
+        precondition(!ambiguous.hasLearnedPreference)
         try CandidateHistory.forget([b])
         precondition(rank(first).first == a.text && !rank(first).contains(b.text))
         try CandidateHistory.forget([a])

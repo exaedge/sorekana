@@ -142,12 +142,16 @@ final class TypoDecision {
 
     static func prepare() { _ = shared }
 
-    static func preferred(context: String, original: String, pool: CorrectionPool) -> [String] {
+    static func preferred(context: String, original: String, pool: CorrectionPool, hasLearnedPreference: Bool = false) -> [String] {
         guard !pool.groups.isEmpty else { return [] }
-        return (try? shared?.preferred(context: context, original: original, pool: pool)) ?? []
+        return (try? shared?.preferred(context: context, original: original, pool: pool,
+                                      hasLearnedPreference: hasLearnedPreference)) ?? []
     }
 
-    func preferred(context: String, original: String, pool: CorrectionPool) throws -> [String] {
+    func preferred(context: String, original: String, pool: CorrectionPool, hasLearnedPreference: Bool = false) throws -> [String] {
+        // This only prioritizes spelling suggestions within the correction list.
+        // Skip inference when a learned preference or an exact spelling already fits.
+        guard !hasLearnedPreference, !pool.normalSpellings.contains(original) else { return [] }
         let groups = Array(pool.groups.prefix(30))
         let words = [original] + groups.compactMap { $0.words.first }
         guard words.count == groups.count + 1,

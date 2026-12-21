@@ -543,39 +543,42 @@ final class LocalIMEController: IMKInputController {
                 return
             }
             if let local = request.localCandidates {
-                let literal = Array(local.prefix(1))
-                let pool = request.correctionPool(excluding: literal)
-                let preferred = local.first.map { TypoDecision.preferred(context: request.context, original: $0, pool: pool) } ?? []
-                DispatchQueue.main.async { [weak self] in
-                    self?.localFinished(request, candidates: local, corrections: pool.candidates, preferred: preferred)
+                LocalConversion.alternativesQueue.async { [weak self] in
+                    guard DispatchQueue.main.sync(execute: { self?.composition.request == request }) else {
+                        DispatchQueue.main.async { [weak self] in
+                            self?.localFinished(request, candidates: local, corrections: [])
+                        }
+                        return
+                    }
+                    let pool = request.correctionPool(excluding: Array(local.prefix(1)))
+                    let preferred = local.first.map { TypoDecision.preferred(context: request.context, original: $0, pool: pool) } ?? []
+                    let corrections = preferred + Array(local.dropFirst()) + pool.candidates
+                    DispatchQueue.main.async { [weak self] in
+                        self?.localFinished(request, candidates: local, corrections: corrections)
+                    }
                 }
                 return
             }
             let result = try? LocalConversion.primary(for: request)
             let candidate = result?.primary
-            var ranked = candidate.map { CandidateHistory.ranking(for: request, primary: $0.text) } ?? []
+            let ranking = candidate.map { CandidateHistory.rankedConversion(for: request, primary: $0.text) }
+            var ranked = ranking?.candidates ?? []
             let alternate = result?.alternate.flatMap { ranked.contains($0) ? nil : $0 }
             if let alternate {
                 ranked.insert(alternate, at: 1)
             }
-            let pool = request.correctionPool(excluding: ranked)
-            let preferred = candidate.flatMap { result in
-                ranked.first == result.text ? TypoDecision.preferred(context: request.context, original: result.text, pool: pool) : nil
-            } ?? []
             DispatchQueue.main.async { [weak self, ranked] in
                 self?.primaryFinished(request, candidate: candidate, ranked: ranked, alternate: alternate,
-                                      corrections: pool.candidates, preferred: preferred)
+                                      hasLearnedPreference: ranking?.hasLearnedPreference ?? false)
             }
         }
     }
 
-    private func localFinished(_ request: ConversionRequest, candidates: [String], corrections: [String], preferred: [String]) {
+    private func localFinished(_ request: ConversionRequest, candidates: [String], corrections: [String]) {
         running = false
         defer { startQueuedConversion() }
-        var seen = Set(candidates.prefix(1))
-        let expanded = (preferred + Array(candidates.dropFirst()) + corrections).filter { seen.insert($0).inserted }.prefix(30)
-        guard composition.finishConversion(request, candidates: Array(candidates.prefix(1)) + expanded,
-                                           preferredCorrections: preferred) else { return }
+        guard composition.finishConversion(request, candidates: Array(candidates.prefix(1)),
+                                           initialCorrections: corrections) else { return }
         guard let client = client() else { clear(); return }
         if composition.commitWhenReady {
             let learning = composition.deferredLearning
@@ -594,11 +597,10 @@ final class LocalIMEController: IMKInputController {
     }
 
     private func primaryFinished(_ request: ConversionRequest, candidate: LocalConversion.PrimaryResult?, ranked: [String],
-                                 alternate: String?, corrections: [String] = [], preferred: [String] = []) {
+                                 alternate: String?, hasLearnedPreference: Bool = false) {
         running = false
         defer { startQueuedConversion() }
-        guard composition.finishConversion(request, candidates: ranked, alternateCandidate: alternate,
-                                           preferredCorrections: preferred) else { return }
+        guard composition.finishConversion(request, candidates: ranked, alternateCandidate: alternate) else { return }
         guard let client = client() else { clear(); return }
         let waitForNumber = composition.requestedIndex.map { !composition.candidates.indices.contains($0) } ?? false
         if composition.commitWhenReady, candidate == nil || !waitForNumber {
@@ -616,13 +618,19 @@ final class LocalIMEController: IMKInputController {
             }
             LocalConversion.alternativesQueue.async { [weak self] in
                 guard DispatchQueue.main.sync(execute: { self?.composition.displayedRequest == request }) else { return }
-                let legacyCorrections = request.correctionSuggestions()
                 let alternatives = (try? LocalConversion.alternatives(for: request.modelReading, context: request.context, after: candidate)) ?? []
                 let alternateCandidates = (try? LocalConversion.alternateAlternatives(after: candidate)) ?? []
+                guard DispatchQueue.main.sync(execute: { self?.composition.displayedRequest == request }) else { return }
+                let pool = request.correctionPool(excluding: ranked)
+                let preferred = ranked.first.map {
+                    TypoDecision.preferred(context: request.context, original: $0, pool: pool,
+                                           hasLearnedPreference: hasLearnedPreference)
+                } ?? []
+                let corrections = preferred + request.correctionSuggestions() + pool.candidates
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.composition.displayedRequest == request else { return }
                     let ordinaryChanged = self.composition.addAlternatives(alternatives, for: request, alternate: alternateCandidates)
-                    let correctionsChanged = self.composition.addCorrections(legacyCorrections + corrections, for: request, limit: 30)
+                    let correctionsChanged = self.composition.addCorrections(corrections, for: request, limit: 30)
                     if self.composition.requestedIndex != nil {
                         guard let client = self.client() else { self.clear(); return }
                         let learning = self.composition.deferredLearning
@@ -947,8 +955,11 @@ private func runSelfTest() -> Bool {
             let pool = request.correctionPool(excluding: ["に保護"])
             let preferred = TypoDecision.preferred(context: request.context, original: "に保護", pool: pool)
             guard preferred.first == "日本語",
-                  typo.finishConversion(request, candidates: ["に保護"], preferredCorrections: preferred),
-                  typo.candidate == "日本語", typo.candidates.contains("に保護"),
+                  typo.finishConversion(request, candidates: ["に保護"]),
+                  typo.addAlternatives(["二保護"], for: request),
+                  typo.addCorrections(preferred + pool.candidates, for: request, limit: 30),
+                  typo.candidate == "に保護", let ordinaryIndex = typo.candidates.firstIndex(of: "二保護"),
+                  let correctionIndex = typo.candidates.firstIndex(of: "日本語"), ordinaryIndex < correctionIndex,
                   typo.selectCandidate("日本語"), typo.choicesToLearn(.selected).isEmpty,
                   typo.cancelConversion(), !typo.addCorrections(pool.candidates, for: request) else { return false }
             var normal = Composition()
@@ -957,6 +968,36 @@ private func runSelfTest() -> Bool {
                   !correct.correctionPool(excluding: ["検討"]).candidates.contains("拳闘"),
                   TypoDecision.preferred(context: correct.context, original: "検討",
                                          pool: correct.correctionPool(excluding: ["検討"])).isEmpty else { return false }
+            var all = Composition()
+            for key in "zennkenn" { guard all.append(key) else { return false } }
+            guard let allRequest = all.beginConversion(context: { "今回の" }), allRequest.reading == "ぜんけん" else { return false }
+            let allPool = allRequest.correctionPool(excluding: ["全件"])
+            guard allPool.normalSpellings.contains("全件"), allPool.candidates.contains("前年"),
+                  TypoDecision.preferred(context: allRequest.context, original: "全件", pool: allPool).isEmpty,
+                  all.finishConversion(allRequest, candidates: ["全件"]), all.candidate == "全件" else { return false }
+            // Isolate the learning guard from the dictionary guard with a pool
+            // in which the decision model would otherwise promote a correction.
+            let unprotected = CorrectionPool(groups: allPool.groups, excluding: ["全件"])
+            guard TypoDecision.preferred(context: allRequest.context, original: "全件", pool: unprotected).first == "前年",
+                  TypoDecision.preferred(context: allRequest.context, original: "全件", pool: unprotected,
+                                         hasLearnedPreference: true).isEmpty else { return false }
+            // A correction remains an optional candidate even when the decision
+            // model is confident about a different reading.
+            for (keys, primary, suggested) in [("itte", "言って", "一定"), ("hasanda", "挟んだ", "狭田"),
+                                                ("mougenkai", "もう限界", "無限回")] {
+                var input = Composition()
+                for key in keys { guard input.append(key) else { return false } }
+                guard let request = input.beginConversion(), input.finishConversion(request, candidates: [primary]),
+                      input.addCorrections([suggested], for: request), input.candidate == primary,
+                      input.selectCandidate(suggested), input.choicesToLearn(.selected).isEmpty else { return false }
+            }
+            var literal = Composition()
+            for key in "nihogno" { guard literal.append(key) else { return false } }
+            guard let request = literal.beginConversion(), let local = request.localCandidates,
+                  literal.deferMovement(by: 1), literal.finishConversion(request, candidates: Array(local.prefix(1)),
+                                                                         initialCorrections: Array(local.dropFirst())),
+                  literal.candidates.first == "nihogno", literal.candidate == local.dropFirst().first,
+                  literal.choicesToLearn(.selected).isEmpty else { return false }
         }
     }
 
@@ -1187,6 +1228,8 @@ withExtendedLifetime(server) {
     CandidateHistory.observePreeditChanges()
     LocalConversion.primaryQueue.async {
         LocalConversion.preparePrimary()
+    }
+    LocalConversion.alternativesQueue.async {
         TypoDecision.prepare()
     }
     NSApplication.shared.run()

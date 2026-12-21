@@ -56,9 +56,11 @@ struct CorrectionGroup: Codable, Equatable {
 struct CorrectionPool {
     let groups: [CorrectionGroup]
     let candidates: [String]
+    let normalSpellings: Set<String>
 
-    init(groups: [CorrectionGroup], excluding ordinary: [String], limit: Int = 30) {
-        var seen = Set(ordinary)
+    init(groups: [CorrectionGroup], excluding ordinary: [String], normalSpellings: Set<String> = [], limit: Int = 30) {
+        self.normalSpellings = normalSpellings
+        var seen = Set(ordinary).union(normalSpellings)
         let normal = seen
         var words: [String] = []
         var selected = Array(repeating: [String](), count: groups.count)
@@ -114,7 +116,7 @@ struct ConversionRequest: Equatable {
         guard !groups.isEmpty else { return CorrectionPool(groups: [], excluding: ordinary) }
         let normalSpellings = ReadingLexicon.shared?.spellings(for: [reading, alternateReading].compactMap { $0 }) ?? []
         let forms = [reading, Composition.katakana(reading)] + (alternateReading.map { [$0] } ?? []) + (latin.map { [$0.text] } ?? [])
-        return CorrectionPool(groups: groups, excluding: ordinary + normalSpellings + forms)
+        return CorrectionPool(groups: groups, excluding: ordinary + forms, normalSpellings: Set(normalSpellings))
     }
 }
 
@@ -570,7 +572,7 @@ struct Composition {
     }
 
     mutating func finishConversion(_ completed: ConversionRequest, candidates results: [String],
-                                   alternateCandidate: String? = nil, preferredCorrections: [String] = []) -> Bool {
+                                   alternateCandidate: String? = nil, initialCorrections: [String] = []) -> Bool {
         guard request == completed else { return false }
         request = nil
         guard !results.isEmpty || ranges != nil else {
@@ -597,13 +599,8 @@ struct Composition {
         let alternateKana = completed.preeditKeys == nil ? [] : (completed.alternateReading.map { [$0] } ?? [])
         ordinaryCandidates = (converted + defaults + latin + (chosen.map { [$0] } ?? []) + alternateKana)
             .filter { seen.insert($0).inserted }
-        let preferred = preferredCorrections.filter { word in
-            completed.localCandidates == nil ? !ordinaryCandidates.contains(word) : word != results.first
-        }
-        if !preferred.isEmpty {
-            ordinaryCandidates.removeAll { preferred.contains($0) }
-            ordinaryCandidates.insert(contentsOf: preferred, at: 0)
-            correctionCandidates.formUnion(preferred)
+        if !initialCorrections.isEmpty {
+            _ = addCorrections(initialCorrections, for: completed, limit: 30)
         }
         if let chosen, let index = candidates.firstIndex(of: chosen) {
             selection = index

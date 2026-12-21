@@ -25,20 +25,23 @@ def controller_for_test(source):
         raise ValueError("Could not find the controller end")
     source = replace_once(source, "private var composition = Composition()",
                           "var probe: Probe?\n    private var composition = Composition()")
-    source = replace_once(source, "let client = client() else { clear(); return }",
-                          "let client = probe ?? client() else { clear(); return }")
     source = replace_once(source, "private func refreshCandidateWindow(in client: IMKTextInput) {",
                           "private func refreshCandidateWindow(in client: IMKTextInput) {\n        if probe != nil { return }")
     source = replace_once(source, "CandidateHistory.record(choices)", "probe?.learned.append(contentsOf: choices)")
-    # The test decides when each model response arrives.
+    # Local and model-backed requests both use asynchronous production workers.
+    # This suite supplies synthetic primary results instead of running either worker.
     start = source.index("    private func startQueuedConversion() {")
     end = source.index("    private func primaryFinished(", start)
     source = source[:start] + "    private func startQueuedConversion() {}\n\n" + source[end:]
+    source = replace_once(source, "let client = client() else { clear(); return }",
+                          "let client = probe ?? client() else { clear(); return }")
     source = replace_once(source, "candidate: LocalConversion.PrimaryResult?", "candidate: String?")
     source, count = re.subn(r"let alternatives = \(try\? LocalConversion\.alternatives\([^\n]+\)\) \?\? \[\]",
                             "let alternatives = [candidate]", source)
     if count != 1:
         raise ValueError("Could not replace the model alternatives call")
+    source = replace_once(source, "let alternateCandidates = (try? LocalConversion.alternateAlternatives(after: candidate)) ?? []",
+                          "let alternateCandidates: [String] = []")
     return source
 
 

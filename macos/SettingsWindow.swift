@@ -30,7 +30,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     @MainActor
     static func openFromInputMenu() {
         if let settingsApplication, !settingsApplication.isTerminated {
-            settingsApplication.activate(options: [])
+            settingsApplication.activate(options: [.activateAllWindows])
             return
         }
         guard !launchingSettings else { return }
@@ -52,6 +52,9 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
                 if let error {
                     NSLog("%@: settings launch failed: %@", appName, error.localizedDescription)
                     NSSound.beep()
+                } else if let application {
+                    // The input menu may still have held focus during the initial launch.
+                    application.activate(options: [.activateAllWindows])
                 }
             }
         }

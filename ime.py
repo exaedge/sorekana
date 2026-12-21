@@ -11,6 +11,7 @@ from functools import cache, partial
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -196,7 +197,15 @@ def dictionary_candidates(reading: str, existing: list[str]) -> list[str]:
 
 def make_prompt(model: Model, reading: str, context: str) -> str:
     reading = unicodedata.normalize("NFKC", reading.strip())
-    context = unicodedata.normalize("NFKC", context)[-MAX_CONTEXT:]
+    context = unicodedata.normalize("NFKC", context)
+    # Keep line boundaries as spaces. When a previous sentence is complete
+    # and the current line already has context, avoid priming it with that sentence.
+    lines = re.split(r"\r\n|[\n\r\v\f\x85\u2028\u2029]", context)
+    if len(lines) > 1 and len(lines[-1].strip()) >= 3:
+        previous = next((line.strip() for line in reversed(lines[:-1]) if line.strip()), "")
+        if previous.rstrip("」』】〉》\"'”’)").endswith(("。", ".", "!", "?")):
+            lines = lines[-1:]
+    context = " ".join(lines)[-MAX_CONTEXT:]
     if not reading or len(reading) > MAX_READING:
         raise ValueError(f"読みを1〜{MAX_READING}文字で入力してください。")
     if any(unicodedata.category(ch) in {"Cc", "Co", "Cs"} for ch in reading + context):

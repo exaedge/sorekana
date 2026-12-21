@@ -1,59 +1,112 @@
 import AppKit
 import UniformTypeIdentifiers
 
-final class CandidateReportWindow: NSWindowController {
-    private let picker = NSPopUpButton()
+final class CandidateReportWindow: NSWindowController, NSTableViewDataSource, NSTableViewDelegate {
+    private let table = NSTableView()
+    private let reading = NSTextField(wrappingLabelWithString: "")
     private let expected = NSTextField()
     private let context = NSTextField()
+    private let summary = NSTextField(labelWithString: "")
     private let status = NSTextField(wrappingLabelWithString: "")
     private let saveButton = NSButton(title: InterfaceLanguage.current.text("reports.save_draft"), target: nil, action: nil)
-    private let deleteButton = NSButton(title: InterfaceLanguage.current.text("common.delete"), target: nil, action: nil)
+    private let deleteButton = NSButton(title: InterfaceLanguage.current.text("reports.delete_selected"), target: nil, action: nil)
     private let exportButton = NSButton(title: InterfaceLanguage.current.text("reports.export_completed"), target: nil, action: nil)
+    private let deleteExportedButton = NSButton(title: InterfaceLanguage.current.text("reports.delete_exported"), target: nil, action: nil)
     private var reports: [CandidateReport] = []
 
     init() {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 228),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 390),
                               styleMask: [.titled], backing: .buffered, defer: false)
         super.init(window: window)
-        window.title = InterfaceLanguage.current.text("reports.title")
+        let language = InterfaceLanguage.current
+        window.title = language.text("reports.title")
         window.isReleasedWhenClosed = false
-        picker.target = self
-        picker.action = #selector(selectReport(_:))
-        saveButton.target = self
-        saveButton.action = #selector(save(_:))
-        deleteButton.target = self
-        deleteButton.action = #selector(deleteReport(_:))
-        exportButton.target = self
-        exportButton.action = #selector(exportReports(_:))
-        let closeButton = NSButton(title: InterfaceLanguage.current.text("common.close"), target: self, action: #selector(closeSheet(_:)))
-        closeButton.keyEquivalent = "\u{1B}"
-        let expectedTitle = InterfaceLanguage.current.text("reports.expected")
-        expected.placeholderString = expectedTitle
-        context.placeholderString = InterfaceLanguage.current.text("reports.context_placeholder")
-        let fields: [(String, NSView)] = [(InterfaceLanguage.current.text("common.reading"), picker), (expectedTitle, expected),
-                                          (InterfaceLanguage.current.text("reports.context"), context)]
+
+        for (id, title, width) in [("report", language.text("reports.report"), 214.0),
+                                   ("state", language.text("reports.state"), 98.0)] {
+            let column = NSTableColumn(identifier: .init(id))
+            column.title = title
+            column.width = width
+            table.addTableColumn(column)
+        }
+        table.usesAlternatingRowBackgroundColors = true
+        table.allowsMultipleSelection = false
+        table.setAccessibilityLabel(window.title)
+        table.dataSource = self
+        table.delegate = self
+        let scroll = NSScrollView()
+        scroll.documentView = table
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.borderType = .bezelBorder
+
+        reading.maximumNumberOfLines = 2
+        reading.isSelectable = true
+        expected.placeholderString = language.text("reports.expected")
+        context.placeholderString = language.text("reports.context_placeholder")
+        let fields: [(String, NSView)] = [(language.text("common.reading"), reading),
+                                          (language.text("reports.expected"), expected),
+                                          (language.text("reports.context"), context)]
         let form = NSGridView(views: fields.map { label, field in
             field.setAccessibilityLabel(label)
             return [NSTextField(labelWithString: label), field]
         })
         form.column(at: 0).xPlacement = .trailing
         form.column(at: 1).xPlacement = .fill
-        form.rowSpacing = 10
-        let actions = NSStackView(views: [saveButton, deleteButton, exportButton, closeButton])
-        let layout = NSStackView(views: [form, status, actions])
-        layout.orientation = .vertical
-        layout.alignment = .leading
-        layout.spacing = 14
+        form.columnSpacing = 8
+        form.column(at: 0).width = 118
+        form.column(at: 1).width = 212
+        form.rowSpacing = 12
+
+        saveButton.target = self
+        saveButton.action = #selector(save(_:))
+        deleteButton.target = self
+        deleteButton.action = #selector(deleteReport(_:))
+        exportButton.target = self
+        exportButton.action = #selector(exportReports(_:))
+        deleteExportedButton.target = self
+        deleteExportedButton.action = #selector(deleteExportedReports(_:))
+        let close = NSButton(title: language.text("common.close"), target: self, action: #selector(closeSheet(_:)))
+        close.keyEquivalent = "\u{1B}"
+
+        let editActions = NSStackView(views: [NSView(), deleteButton, saveButton])
+        editActions.alignment = .centerY
+        let footer = NSStackView(views: [exportButton, deleteExportedButton, NSView(), close])
+        footer.alignment = .centerY
+        status.maximumNumberOfLines = 2
+        summary.textColor = .secondaryLabelColor
+        let separator = NSBox()
+        separator.boxType = .separator
+
         guard let content = window.contentView else { return }
-        layout.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(layout)
+        for view in [scroll, form, editActions, summary, status, separator, footer] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            content.addSubview(view)
+        }
         NSLayoutConstraint.activate([
-            layout.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
-            layout.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
-            layout.topAnchor.constraint(equalTo: content.topAnchor, constant: 16),
-            layout.bottomAnchor.constraint(lessThanOrEqualTo: content.bottomAnchor, constant: -16),
-            form.widthAnchor.constraint(equalTo: layout.widthAnchor),
-            status.widthAnchor.constraint(equalTo: layout.widthAnchor),
+            scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
+            scroll.topAnchor.constraint(equalTo: content.topAnchor, constant: 16),
+            scroll.widthAnchor.constraint(equalToConstant: 330),
+            scroll.heightAnchor.constraint(equalToConstant: 222),
+            form.leadingAnchor.constraint(equalTo: scroll.trailingAnchor, constant: 20),
+            form.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
+            form.topAnchor.constraint(equalTo: scroll.topAnchor),
+            editActions.leadingAnchor.constraint(equalTo: form.leadingAnchor),
+            editActions.trailingAnchor.constraint(equalTo: form.trailingAnchor),
+            editActions.topAnchor.constraint(equalTo: form.bottomAnchor, constant: 14),
+            summary.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
+            summary.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 8),
+            summary.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -16),
+            status.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
+            status.trailingAnchor.constraint(equalTo: form.trailingAnchor),
+            status.topAnchor.constraint(equalTo: summary.bottomAnchor, constant: 5),
+            separator.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
+            separator.trailingAnchor.constraint(equalTo: form.trailingAnchor),
+            separator.topAnchor.constraint(greaterThanOrEqualTo: status.bottomAnchor, constant: 8),
+            footer.topAnchor.constraint(equalTo: separator.bottomAnchor, constant: 10),
+            footer.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
+            footer.trailingAnchor.constraint(equalTo: form.trailingAnchor),
+            footer.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -16),
         ])
     }
 
@@ -66,8 +119,13 @@ final class CandidateReportWindow: NSWindowController {
     }
 
     private var selection: CandidateReport? {
-        let index = picker.indexOfSelectedItem
-        return reports.indices.contains(index) ? reports[index] : nil
+        reports.indices.contains(table.selectedRow) ? reports[table.selectedRow] : nil
+    }
+
+    private var hasUnsavedEdits: Bool {
+        guard let report = selection else { return false }
+        return expected.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) != report.expected
+            || context.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) != report.leftContext
     }
 
     private func reload(keeping id: UUID? = nil) {
@@ -78,18 +136,46 @@ final class CandidateReportWindow: NSWindowController {
             reports = []
             status.stringValue = InterfaceLanguage.current.text("reports.load_failed")
         }
-        picker.removeAllItems()
-        for (index, report) in reports.enumerated() {
-            let label = report.expected.isEmpty ? report.reading : "\(report.reading) → \(report.expected)"
-            picker.addItem(withTitle: "\(index + 1). \(label)")
+        table.reloadData()
+        if !reports.isEmpty {
+            let index = id.flatMap { id in reports.firstIndex { $0.id == id } } ?? 0
+            table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+            table.scrollRowToVisible(index)
+        } else {
+            table.deselectAll(nil)
         }
-        if let id, let index = reports.firstIndex(where: { $0.id == id }) { picker.selectItem(at: index) }
-        selectReport(nil)
+        displaySelection()
+        let exportedCount = reports.filter(\.isExported).count
+        summary.stringValue = String.localizedStringWithFormat(InterfaceLanguage.current.text("reports.summary"),
+                                                               reports.count, CandidateReports.maximumCount, exportedCount)
         exportButton.isEnabled = reports.contains { !$0.expected.isEmpty }
+        deleteExportedButton.isEnabled = exportedCount > 0
     }
 
-    @objc private func selectReport(_ sender: Any?) {
+    func numberOfRows(in tableView: NSTableView) -> Int { reports.count }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let report = reports[row]
+        let value: String
+        if tableColumn?.identifier.rawValue == "state" {
+            let key = report.isExported ? "reports.state_exported" : report.expected.isEmpty ? "reports.state_draft" : "reports.state_ready"
+            value = InterfaceLanguage.current.text(key)
+        } else {
+            value = report.expected.isEmpty ? report.reading : "\(report.reading) → \(report.expected)"
+        }
+        let label = NSTextField(labelWithString: value)
+        label.lineBreakMode = .byTruncatingTail
+        label.toolTip = value
+        return label
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        displaySelection()
+    }
+
+    private func displaySelection() {
         let report = selection
+        reading.stringValue = report?.reading ?? ""
         expected.stringValue = report?.expected ?? ""
         context.stringValue = report?.leftContext ?? ""
         expected.isEnabled = report != nil
@@ -125,21 +211,66 @@ final class CandidateReportWindow: NSWindowController {
         }
     }
 
+    static func exportPanel(at date: Date = Date()) -> NSSavePanel {
+        let panel = NSSavePanel()
+        if let jsonLines = UTType(filenameExtension: "jsonl") { panel.allowedContentTypes = [jsonLines] }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.dateFormat = "yyyyMMdd-HHmmss-SSS"
+        // NSSavePanel adds the configured extension when saving.
+        panel.nameFieldStringValue = "Sorekana-conversion-reports-\(formatter.string(from: date))"
+        return panel
+    }
+
     @objc private func exportReports(_ sender: Any?) {
         guard let window else { return }
+        guard !hasUnsavedEdits else {
+            status.stringValue = InterfaceLanguage.current.text("reports.save_first")
+            return
+        }
         let reviewed = reports.filter { !$0.expected.isEmpty }
         guard !reviewed.isEmpty else { return }
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = "Sorekana-conversion-reports.jsonl"
-        if let jsonLines = UTType(filenameExtension: "jsonl") { panel.allowedContentTypes = [jsonLines] }
+        let selectedID = selection?.id
+        let panel = Self.exportPanel()
         panel.beginSheetModal(for: window) { [weak self] response in
-            guard response == .OK, let url = panel.url else { return }
+            guard response == .OK, let url = panel.url, let self else { return }
             do {
-                try CandidateReports.export(reviewed, to: url)
-                self?.status.stringValue = String.localizedStringWithFormat(InterfaceLanguage.current.text("reports.exported_count"), reviewed.count)
+                let result = try CandidateReports.export(reviewed, to: url)
+                self.reload(keeping: selectedID)
+                let language = InterfaceLanguage.current
+                self.status.stringValue = result.marked == result.written
+                    ? String.localizedStringWithFormat(language.text("reports.exported_count"), result.written)
+                    : String.localizedStringWithFormat(language.text("reports.exported_mark_failed"), result.written, result.written - result.marked)
             } catch {
-                self?.status.stringValue = InterfaceLanguage.current.text("reports.export_failed")
+                self.status.stringValue = InterfaceLanguage.current.text("reports.export_failed")
             }
+        }
+    }
+
+    @objc private func deleteExportedReports(_ sender: Any?) {
+        guard let window else { return }
+        guard !hasUnsavedEdits else {
+            status.stringValue = InterfaceLanguage.current.text("reports.save_first")
+            return
+        }
+        let exported = reports.filter(\.isExported)
+        guard !exported.isEmpty else { return }
+        let selectedID = selection?.id
+        let language = InterfaceLanguage.current
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = String.localizedStringWithFormat(language.text("reports.confirm_delete_exported"), exported.count)
+        alert.informativeText = language.text("reports.confirm_delete_exported_detail")
+        alert.addButton(withTitle: language.text("common.cancel"))
+        alert.addButton(withTitle: language.text("common.delete"))
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertSecondButtonReturn, let self else { return }
+            let deleted = CandidateReports.deleteExported(exported)
+            self.reload(keeping: selectedID)
+            self.status.stringValue = deleted == exported.count
+                ? String.localizedStringWithFormat(language.text("reports.deleted_count"), deleted)
+                : String.localizedStringWithFormat(language.text("reports.delete_partial"), deleted, exported.count - deleted)
         }
     }
 

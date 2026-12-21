@@ -2,7 +2,7 @@
 
 [日本語 README](README.md)
 
-Sorekana is a Japanese input method (IME) for Apple Silicon Macs, developed by ExaEdge. Its on-device AI uses context to convert kana to kanji, and you can switch between supported models. The open-source developer preview includes source code, a command-line tool, and build instructions.
+Sorekana is a Japanese input method (IME) for Apple Silicon Macs, developed by ExaEdge. Its on-device AI uses context for kana-to-kanji conversion and can help correct romaji typing mistakes when used with an optional dictionary. Version 0.3.0 defaults to a conversion model optimized for Core ML. The open-source developer preview includes source code, a CLI, and build instructions.
 
 [Try it on your Mac](#install-from-a-package) · [CLI and source builds](#for-developers) · [Roadmap (Japanese)](ROADMAP.md)
 
@@ -12,60 +12,48 @@ Sorekana is a Japanese input method (IME) for Apple Silicon Macs, developed by E
 
 ### Install from a package
 
-The public preview for Apple Silicon Macs is v0.2.10. The unsigned, unnotarized `.pkg` is an open-source developer preview and includes Python, the inference runtime, and the default kana-to-kanji model. The optional dictionary is not bundled. Try it at your own risk.
+Version 0.3.0 for Apple Silicon Macs is an unsigned, unnotarized open-source developer preview. Try it at your own risk.
 
-Conversion with the bundled model was tested on macOS 27.3 after extracting the package. A fresh installation on another Mac has yet to be tested. The input source build targets macOS 15.0. Testing on macOS 15 is pending. [Requirements](docs/models.md#requirements)
-
-1. Download `Sorekana-0.2.10-macos-arm64.pkg` from the [v0.2.10 preview and SHA-256](https://github.com/exaedge/sorekana/releases/tag/v0.2.10) page and double-click to install.
+1. Download `Sorekana-0.3.0-macos-arm64.pkg` from the [v0.3.0 preview and SHA-256](https://github.com/exaedge/sorekana/releases/tag/v0.3.0) page and double-click to install.
 2. Open System Settings → Keyboard → Text Input → Edit → + and add Sorekana or それかな under Japanese. If it is missing from the list, log out and back in, then check again.
-3. Select Sorekana from the input menu. In TextEdit, type `henkann` and press Space to convert it to `変換`. Press Return to confirm.
 
 If double-clicking does not open it, go to System Settings → Privacy & Security and scroll down to Security. If the file is listed there, click Open Anyway and confirm by choosing Open. [Apple’s instructions](https://support.apple.com/en-us/102445)
 
-### Features and settings
+### Features
 
 <img src="docs/assets/candidate-panel-expanded.png" width="224" alt="Expanded two-column candidate list (synthetic example)">
 
-Try typing `nan'nohito` in the input source. Press Space to convert `なんのひと` to `何の人`, then press Return to confirm.
-
-- Press Space to see the first conversion, then press it again to open the candidate list. The regular view shows up to nine candidates in one column. Use Show More to expand to two columns. Number keys select candidates, and Shift+Up or Shift+Down moves between groups.
-- Candidate ranking and display have been refined, with individual candidate highlighting in the two-column view. Customize the highlight and background colors in Settings.
+- A 35M-parameter kana-to-kanji conversion model optimized for Core ML performs context-aware conversion on-device.
+- Press Space to see the first conversion, then press it again to open the candidate list. The regular view shows up to nine candidates in one column. Use Show More to expand to two columns. Number keys select candidates, and Shift+Up or Shift+Down moves between groups. Individual candidates are highlighted in both views.
 - Choose “Character Forms (→)” in the candidate list for alternatives including hiragana, katakana, and half-width or full-width Latin letters. Use Shift+Left or Shift+Right during conversion to adjust the conversion range.
-- Switch models and adjust number width, punctuation, candidate list colors, and other preferences in Sorekana Settings. Changes are saved automatically. [Add supported models](docs/models.md)
-- Enable candidate learning to prioritize confirmed choices in the same context. Learning also covers confirmed segments and explicitly selected candidates that are committed when you start typing the next characters. Learning history stays on your Mac, and you can delete individual entries from “Learning History…”.
-- With the optional dictionary installed, Sorekana offers more homophone candidates and suggestions that correct romaji typing mistakes. The dictionary is not included in the public preview installer. [Build and dictionary setup](#build-and-test-with-sample-input)
-- If you enable missing-candidate prompts, cancel the same conversion with Esc twice in quick succession at the same position and in the same context within a field. The third conversion opens the candidate list with a report button. Click it to save the reading as a draft on your Mac.
+- Source builds with the optional dictionary can generate homophones and correction candidates for romaji typing mistakes. When the decision model is available, on-device AI compares the corrections with the original conversion and promotes candidates that meet its thresholds.
+- Sorekana can use context across line breaks when appropriate. Candidate learning prioritizes matches in the preceding eight characters and can fall back to a unique match in the last three characters of the same line. Learning also covers confirmed segments and selected candidates committed when you start typing the next characters. Learning history stays on your Mac, and you can delete individual entries from “Learning History…”.
+- If you enable missing-candidate prompts, cancel the same conversion with Esc twice in quick succession at the same position and in the same context within a field. The third conversion opens the candidate list with a report button. Reports are saved as local drafts that you can edit, export as JSONL, and delete in bulk after export.
 
-To change the interface language, choose 日本語 or English under 表示言語 or Display language in Sorekana Settings. The default is Japanese. The setting changes labels such as those in the settings and candidate windows. You can keep typing and converting Japanese with the same model in either interface language.
+### Settings
+
+<img src="docs/assets/sorekana-settings-ja.png" width="320" alt="Sorekana v0.3.0 settings (Japanese interface)">
+
+Open Sorekana Settings from the input menu to switch models and adjust number width, punctuation, candidate highlight and background colors, and other preferences. Changes are saved automatically. [Add supported models](docs/models.md)
+
+Choose Japanese or English under 表示言語 or Display language. The default is Japanese. You can type and convert Japanese with the same model in either interface language.
 
 ## For developers
 
-### Try it from the command line
+### Conversion architecture
 
-Set up the runtime and the default model, `kanakanji-edge-33m`, then run these examples from the repository root. [Model setup](docs/models.md#downloads-and-checksums)
+The macOS input source in v0.3.0 uses Core ML directly from Swift. It generates, evaluates and ranks conversion candidates on-device using the reading and preceding context. The default conversion path requires no Python or llama.cpp at runtime.
 
-```sh
-printf '%s\n' 'へんかんのてすと' | python3 ime.py
-printf '%s\n' 'いいてんきです' | python3 ime.py --context '今日は'
-```
+[![Sorekana 0.3.0 conversion architecture. Swift conversion control connects to the default Core ML kana-to-kanji model, the typo decision model, the dictionary and learning history, and selectable legacy models.](docs/assets/sorekana-coreml-en.svg)](docs/assets/sorekana-coreml-en.svg)
 
-With the default model, `へんかんのてすと` converts to `変換のテスト`. Run `python3 ime.py --list-models` to see the supported models. Pass the ID of a model you have downloaded with `--model` to use it.
-
-### Installation architecture
-
-This diagram shows the trial ZIP setup.
-
-[![Sorekana installation architecture. Python runs the app’s bundled ime.py, which calls llama.cpp for on-device inference with the selected GGUF model. The dictionary is optional.](docs/assets/sorekana-installation-r5-en.svg)](docs/assets/sorekana-installation-r5-en.svg)
-
-CLI and macOS input source conversion were tested on macOS 27.2 on an Apple Silicon Mac (arm64), using Python 3.14.10 and `llama-completion` from `llama.cpp` b12974. The input source build targets macOS 15.0. Testing on macOS 15 is pending. [Requirements and downloads](docs/models.md#requirements)
-
-- The trial ZIP includes `Sorekana.app`, which provides the macOS input source and settings. The bundled `ime.py` handles kana-to-kanji conversion and also runs as a command-line tool.
-- For the CLI or a ZIP built from source, provide Python 3.14 (recommended), `llama-completion` from `llama.cpp` with the libraries from the same distribution, and a supported GGUF model. Python runs the conversion code, and the runtime runs inference on your Mac.
-- The default model is `kanakanji-edge-33m`. You can switch among supported models with the same app and runtime. You can include an optional dictionary for additional candidates when you build the trial ZIP. [Build and dictionary setup](#build-and-test-with-sample-input)
+- Kana-to-kanji conversion defaults to yuuki14202028’s `kanakanji-encdec-35m`, optimized for Core ML by ExaEdge (35M, INT8 weights and FP16 computation, CPU). The encoder processes the reading, and the decoder generates conversions using context. The first candidate appears early, followed by additional candidates from beam search with width 10.
+- Swift correction rules generate alternative readings and typo correction candidates. When the decision model assets are available, the 8.6M distilled decision model (Core ML FP32, CPU) compares the original conversion with corrections and promotes candidates that meet its thresholds.
+- The optional extended dictionary adds homophones and other candidates. When candidate learning is enabled, confirmed candidates, readings and keyed context hashes (HMAC) are stored in on-device SQLite and used to adjust ranking.
+- Legacy GGUF models remain selectable in Settings. The existing Python and `llama.cpp` path is also available for the CLI. [Models and requirements](docs/models.md)
 
 [Manually add the input source](#add-sorekana-as-an-input-source)
 
-### Install from Terminal when a signed and notarized package is available
+### Install from Terminal or an agent
 
 Once the signed and notarized `.pkg` is available, replace the example path with the downloaded file. Then follow the [steps to add the input source](#install-from-a-package).
 
@@ -77,7 +65,7 @@ Run `sh macos/package-installer.sh` to build a test installer from source. The o
 
 ### Build and test with sample input
 
-Run `sh macos/package.sh` from the repository root. The script prints the path to the ad hoc-signed `Sorekana.app` and trial ZIP. To include the optional dictionary, run `python3 tools/build_ja_lexicon.py` before packaging. [Dictionary redistribution terms](THIRD_PARTY_NOTICES.md#拡張候補用の辞書データ)
+[Prepare the Core ML conversion model](docs/models.md#core-ml), then run `sh macos/package.sh` from the repository root. The script prints the path to the ad hoc-signed `Sorekana.app` and trial ZIP. To include the optional dictionary, run `python3 tools/build_ja_lexicon.py` before packaging. [Dictionary redistribution terms](THIRD_PARTY_NOTICES.md#拡張候補用の辞書データ)
 
 Replace the example path with the path to the built app, then verify the signature and run the conversion self-test.
 
@@ -89,6 +77,12 @@ LOCAL_IME_ASSETS="$PWD/.local" "$app/Contents/MacOS/Sorekana" --self-test
 
 ### Add Sorekana as an input source
 
+Copy a signed and notarized `Sorekana.app` to `~/Library/Input Methods/`. Follow step 2 to [add the input source](#install-from-a-package). [Apple’s input source guide](https://support.apple.com/en-au/guide/mac-help/mchlp1406/mac)
+
+### Legacy GGUF models and CLI
+
+To use a legacy GGUF model in the app or from the CLI, follow these steps.
+
 1. Set up Python. If you install Python 3.14, [select it for the input source](docs/models.md#python-runtime).
 2. Follow the [download instructions](docs/models.md#downloads-and-checksums). Put `llama-completion` and its libraries together in `~/Library/Application Support/Local-IME/runtime/`, and put `kanakanji-edge-33m-Q8_0.gguf` in `~/Library/Application Support/Local-IME/models/`. You can reuse the CLI files. If they are already in `.local/runtime/` and `.local/models/` and the destination folders are empty, copy them from the repository root with these commands.
 
@@ -99,7 +93,21 @@ LOCAL_IME_ASSETS="$PWD/.local" "$app/Contents/MacOS/Sorekana" --self-test
    ditto "$PWD/.local/models" "$assets/models"
    ```
 
-3. Copy a signed and notarized `Sorekana.app` to `~/Library/Input Methods/`. Follow steps 2 and 3 to [add the input source and try a conversion](#install-from-a-package). [Apple’s input source guide](https://support.apple.com/en-au/guide/mac-help/mchlp1406/mac)
+Set up the runtime and the default CLI model, `kanakanji-edge-33m`, then run these examples from the repository root. [Model setup](docs/models.md#downloads-and-checksums)
+
+```sh
+printf '%s\n' 'へんかんのてすと' | python3 ime.py
+printf '%s\n' 'いいてんきです' | python3 ime.py --context '今日は'
+```
+
+With the default model, `へんかんのてすと` converts to `変換のテスト`. Run `python3 ime.py --list-models` to see the supported models. Pass the ID of a model you have downloaded with `--model` to use it.
+
+<details>
+<summary>Legacy GGUF and CLI architecture</summary>
+
+[![Legacy Sorekana architecture. Python runs ime.py, and llama.cpp performs on-device inference with the selected GGUF model.](docs/assets/sorekana-installation-r5-en.svg)](docs/assets/sorekana-installation-r5-en.svg)
+
+</details>
 
 ### Conversion evaluation
 
@@ -111,13 +119,25 @@ python3 tests/run_implicit_commit.py
 python3 tests/run_ja_conversion_cases.py --model kanakanji-edge-33m --output .local/ja-conversion-results.tsv
 ```
 
+## About v0.3.0
+
+This release moves the default conversion model to Core ML and updates AI-assisted romaji typo correction with the optional dictionary, cross-line context and candidate learning, and missing-candidate report management.
+
+The public preview includes the Core ML conversion and decision models, the legacy GGUF model and its runtime. The optional dictionary can be added when building from source. Existing installations with a legacy model selected can switch to the 35M model in Settings.
+
+Tested on macOS 27.3 on an Apple Silicon Mac. The input source build targets macOS 15.0. Testing on macOS 15 and a fresh installation on another Mac are pending. See the [v0.3.0 release](https://github.com/exaedge/sorekana/releases/tag/v0.3.0) for package details. [Requirements](docs/models.md#requirements)
+
 ## Sorekana license
 
-Copyright 2026 ExaEdge. Sorekana's original source code, build scripts, public documentation, and synthetic tests are licensed under the Apache License 2.0. The official app icon, input menu icons, and ExaEdge logo are excluded. [LICENSE](LICENSE) · [License scope and third-party notices](THIRD_PARTY_NOTICES.md)
+Copyright 2026 ExaEdge. Sorekana's original source code, build scripts, public documentation, and synthetic tests are licensed under the Apache License 2.0. The preview icons in the public repository use the same license. The official app icon, input menu icons, and ExaEdge logo are excluded. [LICENSE](LICENSE) · [License scope and third-party notices](THIRD_PARTY_NOTICES.md)
 
-## Default model and runtime licenses
+## Model and runtime licenses
 
-Download the model and runtime separately for the CLI and for a ZIP built from source. The setup guide lists pinned downloads, SHA-256 checksums, and supported models. [Model setup](docs/models.md) · [Third-party notices (Japanese)](THIRD_PARTY_NOTICES.md)
+- The default macOS model `kanakanji-encdec-35m` is licensed under Apache-2.0. The development app includes notices for the Core ML conversion and INT8 weight compression. [Pinned model](https://huggingface.co/yuuki14202028/kanakanji-encdec-35m/tree/91a8f2751d3313e63143edbf1055d47b620fab87)
+
+See the [third-party notices](THIRD_PARTY_NOTICES.md) for the teacher model used to train the 8.6M decision model and the notices included in the development app.
+
+Download the model and runtime separately for the CLI and legacy GGUF path. The setup guide lists pinned downloads, SHA-256 checksums, and supported models. [Model setup](docs/models.md) · [Third-party notices (Japanese)](THIRD_PARTY_NOTICES.md)
 
 - The `kanakanji-edge-33m` weights and three control tokens added by the model author are licensed under Apache-2.0. When redistributing the weights, include the license text, identify modifications, and retain applicable upstream notices. [Pinned model card](https://huggingface.co/yuuki14202028/kanakanji-edge-33m/resolve/da588df2db17e5ab69316986823806ec5f911450/README.md) · [Pinned LICENSE](https://huggingface.co/yuuki14202028/kanakanji-edge-33m/resolve/da588df2db17e5ab69316986823806ec5f911450/LICENSE) · [Apache-2.0 redistribution terms](https://www.apache.org/licenses/LICENSE-2.0.html)
 - The GGUF includes vocabulary and merge rules derived from Kyoto University’s `ku-nlp/gpt2-small-japanese-char` under CC BY-SA 4.0. When redistributing the GGUF, include ku-nlp attribution and a link to the license alongside the notices for the weights, and indicate any changes. ShareAlike also applies when distributing adaptations of the vocabulary or merge rules. [Model card](https://huggingface.co/yuuki14202028/kanakanji-edge-33m?library=transformers#ライセンス) · [ku-nlp](https://huggingface.co/ku-nlp/gpt2-small-japanese-char) · [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/legalcode)

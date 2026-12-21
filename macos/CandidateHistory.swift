@@ -131,7 +131,9 @@ enum CandidateHistory {
     }
 
     private static func preeditContextKey(_ context: String, using key: SymmetricKey) -> String {
-        let normalized = String(context.unicodeScalars.suffix(64)).precomposedStringWithCanonicalMapping
+        // Keep legacy preedit keys compatible with the previous same-line context.
+        let line = context.components(separatedBy: .newlines).last ?? ""
+        let normalized = String(line.unicodeScalars.suffix(64)).precomposedStringWithCanonicalMapping
         let digest = HMAC<SHA256>.authenticationCode(for: Data(normalized.utf8), using: key)
         return Data(digest).base64EncodedString()
     }
@@ -140,27 +142,39 @@ enum CandidateHistory {
         guard canLearn(request) else { return [primary] }
         return queue.sync {
             guard isEnabled, let database = try? openDatabase() else { return [primary] }
-            let context = database.contextKey(request.context)
-            var matching: [String] = []
+            let context3 = database.contextKey(request.context)
+            let context8 = database.contextKey8(request.context)
+            var exact: [String] = []
+            var fallback: [String] = []
             var other: [String] = []
             do {
                 try database.run("""
-                    SELECT candidate, SUM(uses), MAX(CASE WHEN context = ? THEN uses ELSE 0 END) AS matching
-                    FROM choices WHERE reading = ? AND uses >= 2 GROUP BY candidate
-                    ORDER BY matching DESC, SUM(uses) DESC, candidate LIMIT 5
-                    """, bindings: [context, request.reading]) { row in
+                    WITH long_matches AS (
+                        SELECT candidate FROM choice_contexts8
+                        WHERE reading = ?1 AND context3 = ?2 AND context8 = ?3 AND uses >= 2
+                    )
+                    SELECT candidate, candidate IN (SELECT candidate FROM long_matches) AS exact,
+                           MAX(CASE WHEN context = ?2 THEN 1 ELSE 0 END) AS matching
+                    FROM choices WHERE reading = ?1 AND uses >= 2 GROUP BY candidate
+                    ORDER BY exact DESC, matching DESC, SUM(uses) DESC, candidate LIMIT 5
+                    """, bindings: [request.reading, context3, context8]) { row in
                         let value = Database.text(row, at: 0)
-                        if sqlite3_column_int(row, 2) > 0 { matching.append(value) }
+                        if sqlite3_column_int(row, 1) > 0 { exact.append(value) }
+                        else if sqlite3_column_int(row, 2) > 0 { fallback.append(value) }
                         else { other.append(value) }
                     }
             } catch {
                 return [primary]
             }
-            // Only a confirmed choice in the same context can outrank the model.
-            if let preferred = matching.first {
-                return [preferred, primary] + matching.dropFirst() + other
+            // A confirmed, unambiguous long match outranks the model. Short
+            // matches (including old histories) are used only without a long match.
+            if exact.count == 1 {
+                return [exact[0], primary] + fallback + other
             }
-            return [primary] + other
+            if exact.isEmpty, fallback.count == 1 {
+                return [fallback[0], primary] + other
+            }
+            return [primary] + exact + fallback + other
         }
     }
 
@@ -313,14 +327,17 @@ enum CandidateHistory {
         }
 
         func contextKey(_ context: String) -> String {
-            let ending = context.precomposedStringWithCanonicalMapping.trimmingCharacters(in: .whitespacesAndNewlines).suffix(3)
+            // The old IME only captured the current line. Preserve its HMACs.
+            let line = context.components(separatedBy: .newlines).last ?? ""
+            let ending = line.precomposedStringWithCanonicalMapping.trimmingCharacters(in: .whitespacesAndNewlines).suffix(3)
             guard !ending.isEmpty else { return "" }
             let digest = HMAC<SHA256>.authenticationCode(for: Data(ending.utf8), using: key)
             return Data(digest).base64EncodedString()
         }
 
         func contextKey8(_ context: String) -> String {
-            let ending = context.precomposedStringWithCanonicalMapping.trimmingCharacters(in: .whitespacesAndNewlines).suffix(8)
+            // A line break is part of the long context, including at line start.
+            let ending = context.precomposedStringWithCanonicalMapping.trimmingCharacters(in: .whitespaces).suffix(8)
             guard !ending.isEmpty else { return "" }
             let digest = HMAC<SHA256>.authenticationCode(for: Data(ending.utf8), using: key)
             return Data(digest).base64EncodedString()

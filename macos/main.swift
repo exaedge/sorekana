@@ -14,7 +14,8 @@ final class LocalIMEController: IMKInputController {
     private var candidatePalette = CandidatePalette(settings: [:])
     // IMK gives each input session its own controller. Client identifiers can change within that session.
     private var reportPrompt = CandidateReportPrompt()
-    private var reportSaved = false
+    private enum ReportState { case available, saved, limitReached }
+    private var reportState = ReportState.available
     private var allMarkedTextSelected = false
     private var suspended: SuspendedComposition?
     private var recentClientCommit: (draft: SuspendedComposition, time: TimeInterval)?
@@ -172,7 +173,7 @@ final class LocalIMEController: IMKInputController {
             if composition.cancelConversion() {
                 queued = nil
                 reportPrompt.cancel(displayed)
-                reportSaved = false
+                reportState = .available
                 candidateWindow?.hide()
             } else {
                 clear()
@@ -378,13 +379,15 @@ final class LocalIMEController: IMKInputController {
         guard let text = client.string(from: range, actualRange: &actual),
               actual.location >= range.location, actual.location <= marked.location,
               actual.length == marked.location - actual.location else { return nil }
-        let line = text.components(separatedBy: .newlines).last ?? ""
-        return String(String.UnicodeScalarView(line.unicodeScalars.filter { scalar in
+        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
+        let scalars = normalized.unicodeScalars.compactMap { scalar -> Unicode.Scalar? in
+            if CharacterSet.newlines.contains(scalar) { return "\n" }
             switch scalar.properties.generalCategory {
-            case .control, .privateUse, .surrogate: return false
-            default: return scalar.value != 0xFFFD
+            case .control, .privateUse, .surrogate: return nil
+            default: return scalar.value == 0xFFFD ? nil : scalar
             }
-        }))
+        }
+        return String(String.UnicodeScalarView(scalars.suffix(64)))
     }
 
     private func moveCandidate(by offset: Int, in client: IMKTextInput) -> Bool {
@@ -449,14 +452,20 @@ final class LocalIMEController: IMKInputController {
         } else {
             action = nil
         }
-        let report: String? = reportPrompt.visible && !composition.showingCharacterForms
-            ? (reportSaved ? InterfaceLanguage.current.text("candidates.report_saved") : InterfaceLanguage.current.text("candidates.report_missing")) : nil
+        let reportKey: String
+        switch reportState {
+        case .available: reportKey = "candidates.report_missing"
+        case .saved: reportKey = "candidates.report_saved"
+        case .limitReached: reportKey = "candidates.report_limit"
+        }
+        let report = reportPrompt.visible && !composition.showingCharacterForms
+            ? InterfaceLanguage.current.text(reportKey) : nil
         let caption = composition.activeConversionSegment.map { segment in
             String.localizedStringWithFormat(InterfaceLanguage.current.text("candidates.segment"), segment.number, segment.count, segment.reading)
         }
         candidateWindow?.show(composition.candidates, selection: composition.selection, near: anchor,
                               expanded: candidateLayout.columns == 2, palette: candidatePalette, action: action,
-                              caption: caption, report: report, reportEnabled: !reportSaved,
+                              caption: caption, report: report, reportEnabled: reportState == .available,
                               includesKatakanaWidths: composition.showingCharacterForms)
     }
 
@@ -468,18 +477,21 @@ final class LocalIMEController: IMKInputController {
             resetReportPrompt()
             return
         }
-        reportSaved = false
+        reportState = .available
         let location = CandidateReportPrompt.Location(offset: offset, reading: request.reading, context: request.context)
         reportPrompt.begin(request.id, at: location, now: ProcessInfo.processInfo.systemUptime)
     }
 
     private func saveCandidateReport() {
-        guard CandidateReports.isAvailable, reportPrompt.visible, !reportSaved, let request = composition.displayedRequest,
+        guard CandidateReports.isAvailable, reportPrompt.visible, reportState == .available, let request = composition.displayedRequest,
               let client = client(),
               (try? LocalConversion.settingsSnapshot()[CandidateReports.promptSetting]) == "enabled" else { return }
         do {
             try CandidateReports.create(reading: request.reading)
-            reportSaved = true
+            reportState = .saved
+            refreshCandidateWindow(in: client)
+        } catch CandidateReports.StoreError.limitReached {
+            reportState = .limitReached
             refreshCandidateWindow(in: client)
         } catch {
             NSSound.beep()
@@ -488,7 +500,7 @@ final class LocalIMEController: IMKInputController {
 
     private func resetReportPrompt() {
         reportPrompt = CandidateReportPrompt()
-        reportSaved = false
+        reportState = .available
     }
 
     private func setCharacterForms(_ show: Bool, in client: IMKTextInput) -> Bool {
@@ -507,7 +519,7 @@ final class LocalIMEController: IMKInputController {
     }
 
     private func convert(_ request: ConversionRequest, in client: IMKTextInput) {
-        if let local = request.localCandidates {
+        if let local = request.localCandidates, request.typoKeys == nil {
             queued = nil
             _ = composition.finishConversion(request, candidates: local)
             mark(in: client)
@@ -530,6 +542,15 @@ final class LocalIMEController: IMKInputController {
                 }
                 return
             }
+            if let local = request.localCandidates {
+                let literal = Array(local.prefix(1))
+                let pool = request.correctionPool(excluding: literal)
+                let preferred = local.first.map { TypoDecision.preferred(context: request.context, original: $0, pool: pool) } ?? []
+                DispatchQueue.main.async { [weak self] in
+                    self?.localFinished(request, candidates: local, corrections: pool.candidates, preferred: preferred)
+                }
+                return
+            }
             let result = try? LocalConversion.primary(for: request)
             let candidate = result?.primary
             var ranked = candidate.map { CandidateHistory.ranking(for: request, primary: $0.text) } ?? []
@@ -537,17 +558,47 @@ final class LocalIMEController: IMKInputController {
             if let alternate {
                 ranked.insert(alternate, at: 1)
             }
+            let pool = request.correctionPool(excluding: ranked)
+            let preferred = candidate.flatMap { result in
+                ranked.first == result.text ? TypoDecision.preferred(context: request.context, original: result.text, pool: pool) : nil
+            } ?? []
             DispatchQueue.main.async { [weak self, ranked] in
-                self?.primaryFinished(request, candidate: candidate, ranked: ranked, alternate: alternate)
+                self?.primaryFinished(request, candidate: candidate, ranked: ranked, alternate: alternate,
+                                      corrections: pool.candidates, preferred: preferred)
             }
         }
     }
 
-    private func primaryFinished(_ request: ConversionRequest, candidate: LocalConversion.PrimaryResult?, ranked: [String],
-                                 alternate: String?) {
+    private func localFinished(_ request: ConversionRequest, candidates: [String], corrections: [String], preferred: [String]) {
         running = false
         defer { startQueuedConversion() }
-        guard composition.finishConversion(request, candidates: ranked, alternateCandidate: alternate) else { return }
+        var seen = Set(candidates.prefix(1))
+        let expanded = (preferred + Array(candidates.dropFirst()) + corrections).filter { seen.insert($0).inserted }.prefix(30)
+        guard composition.finishConversion(request, candidates: Array(candidates.prefix(1)) + expanded,
+                                           preferredCorrections: preferred) else { return }
+        guard let client = client() else { clear(); return }
+        if composition.commitWhenReady {
+            let learning = composition.deferredLearning
+            if composition.requestedIndex == nil || composition.resolveNumber() {
+                commitAndContinue(to: client, learning: learning)
+            } else {
+                NSSound.beep()
+                mark(in: client)
+                refreshCandidateWindow(in: client)
+                replayFollowing(in: client)
+            }
+        } else {
+            mark(in: client)
+            refreshCandidateWindow(in: client)
+        }
+    }
+
+    private func primaryFinished(_ request: ConversionRequest, candidate: LocalConversion.PrimaryResult?, ranked: [String],
+                                 alternate: String?, corrections: [String] = [], preferred: [String] = []) {
+        running = false
+        defer { startQueuedConversion() }
+        guard composition.finishConversion(request, candidates: ranked, alternateCandidate: alternate,
+                                           preferredCorrections: preferred) else { return }
         guard let client = client() else { clear(); return }
         let waitForNumber = composition.requestedIndex.map { !composition.candidates.indices.contains($0) } ?? false
         if composition.commitWhenReady, candidate == nil || !waitForNumber {
@@ -565,19 +616,13 @@ final class LocalIMEController: IMKInputController {
             }
             LocalConversion.alternativesQueue.async { [weak self] in
                 guard DispatchQueue.main.sync(execute: { self?.composition.displayedRequest == request }) else { return }
-                let corrections = request.correctionSuggestions()
-                if !corrections.isEmpty {
-                    // For a reading missing from the lexicon, surface possible corrections while AI alternatives run.
-                    DispatchQueue.main.async { [weak self] in
-                        guard let self, self.composition.addCorrections(corrections, for: request),
-                              !self.composition.commitWhenReady, let client = self.client() else { return }
-                        self.refreshCandidateWindow(in: client)
-                    }
-                }
+                let legacyCorrections = request.correctionSuggestions()
                 let alternatives = (try? LocalConversion.alternatives(for: request.modelReading, context: request.context, after: candidate)) ?? []
+                let alternateCandidates = (try? LocalConversion.alternateAlternatives(after: candidate)) ?? []
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.composition.displayedRequest == request else { return }
-                    let changed = self.composition.addAlternatives(alternatives, for: request)
+                    let ordinaryChanged = self.composition.addAlternatives(alternatives, for: request, alternate: alternateCandidates)
+                    let correctionsChanged = self.composition.addCorrections(legacyCorrections + corrections, for: request, limit: 30)
                     if self.composition.requestedIndex != nil {
                         guard let client = self.client() else { self.clear(); return }
                         let learning = self.composition.deferredLearning
@@ -589,7 +634,7 @@ final class LocalIMEController: IMKInputController {
                             self.refreshCandidateWindow(in: client)
                             self.replayFollowing(in: client)
                         }
-                    } else if changed, let client = self.client() {
+                    } else if ordinaryChanged || correctionsChanged, let client = self.client() {
                         self.refreshCandidateWindow(in: client)
                     }
                 }
@@ -799,9 +844,13 @@ private func runSelfTest() -> Bool {
         guard input.markedText == reading, let ambiguous = input.beginConversion(), ambiguous.reading == reading,
               ambiguous.alternateReading == alternate,
               let result = LocalConversion.primaryQueue.sync(execute: { try? LocalConversion.primary(for: ambiguous) }),
-              let other = result.alternate, input.finishConversion(ambiguous, candidates: [result.primary.text, other]),
-              input.candidates.first == result.primary.text,
-              Set(input.candidates).isSuperset(of: spellings), let expected = spellings.last,
+              let other = result.alternate, input.finishConversion(ambiguous, candidates: [result.primary.text, other], alternateCandidate: other),
+              input.candidates.first == result.primary.text else { return false }
+        if !Set(input.candidates).isSuperset(of: spellings) {
+            let expanded = (try? LocalConversion.alternateAlternatives(after: result.primary)) ?? []
+            _ = input.addAlternatives([], for: ambiguous, alternate: expanded)
+        }
+        guard Set(input.candidates).isSuperset(of: spellings), let expected = spellings.last,
               input.selectCandidate(expected), input.commit() == expected else { return false }
     }
     var composition = Composition()
@@ -890,6 +939,24 @@ private func runSelfTest() -> Bool {
             _ = input.addAlternatives(alternatives, for: request)
             guard input.candidates.first == first.text, Set(input.candidates).isSuperset(of: spellings),
                   input.selectCandidate("拳闘"), input.commit() == "拳闘" else { return false }
+        }
+        if Bundle.main.url(forResource: "student", withExtension: "mlmodelc", subdirectory: "typo-decision") != nil {
+            var typo = Composition()
+            for key in "nihogo" { guard typo.append(key) else { return false } }
+            guard let request = typo.beginConversion(context: { "授業では毎日" }) else { return false }
+            let pool = request.correctionPool(excluding: ["に保護"])
+            let preferred = TypoDecision.preferred(context: request.context, original: "に保護", pool: pool)
+            guard preferred.first == "日本語",
+                  typo.finishConversion(request, candidates: ["に保護"], preferredCorrections: preferred),
+                  typo.candidate == "日本語", typo.candidates.contains("に保護"),
+                  typo.selectCandidate("日本語"), typo.choicesToLearn(.selected).isEmpty,
+                  typo.cancelConversion(), !typo.addCorrections(pool.candidates, for: request) else { return false }
+            var normal = Composition()
+            for key in "kentou" { guard normal.append(key) else { return false } }
+            guard let correct = normal.beginConversion(context: { "ボクシングの競技で" }),
+                  !correct.correctionPool(excluding: ["検討"]).candidates.contains("拳闘"),
+                  TypoDecision.preferred(context: correct.context, original: "検討",
+                                         pool: correct.correctionPool(excluding: ["検討"])).isEmpty else { return false }
         }
     }
 
@@ -1118,6 +1185,9 @@ guard let connectionName = bundle.object(forInfoDictionaryKey: "InputMethodConne
 withExtendedLifetime(server) {
     InterfaceLanguage.observeChanges()
     CandidateHistory.observePreeditChanges()
-    LocalConversion.primaryQueue.async { LocalConversion.preparePrimary() }
+    LocalConversion.primaryQueue.async {
+        LocalConversion.preparePrimary()
+        TypoDecision.prepare()
+    }
     NSApplication.shared.run()
 }

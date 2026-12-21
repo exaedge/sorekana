@@ -63,10 +63,31 @@ if [ "${SOREKANA_INCLUDE_LEXICON:-1}" = 1 ] && [ -d "$lexicon" ]; then
     cp "$lexicon/words.sqlite3" "$lexicon/NOTICE.txt" "$app/Contents/Resources/ja-lexicon/"
 fi
 
+conversion="$project/.local/models/kanakanji-encdec-35m-coreml-int8"
+conversion_resources="$app/Contents/Resources/conversion-model"
+if [ ! -d "$conversion/encoder-int8.mlpackage" ] || [ ! -d "$conversion/decoder-int8.mlpackage" ]; then
+    printf '%s\n' 'Core ML conversion assets are missing. Prepare them with tools/build_encdec_coreml.py (see docs/models.md).' >&2
+    exit 1
+fi
+mkdir "$conversion_resources"
+for component in encoder decoder; do
+    xcrun --sdk macosx coremlcompiler compile "$conversion/$component-int8.mlpackage" "$conversion_resources" >&2
+done
+cp "$conversion/tokenizer.bin" "$conversion/vocab.json" "$conversion/kana_vocab.json" \
+    "$conversion/LICENSE" "$conversion/NOTICE.txt" "$conversion_resources/"
+
+decision="$project/.local/models/typo-decision-student-20261220"
+if [ "${SOREKANA_INCLUDE_DECISION:-1}" = 1 ] && [ -d "$decision" ]; then
+    decision_resources="$app/Contents/Resources/typo-decision"
+    mkdir "$decision_resources"
+    xcrun --sdk macosx coremlcompiler compile "$decision/student.mlpackage" "$decision_resources" >&2
+    cp "$decision/tokenizer.bin" "$decision/LICENSE" "$decision/NOTICE.txt" "$decision_resources/"
+fi
+
 sdk="$(xcrun --sdk macosx --show-sdk-path)"
 xcrun --sdk macosx swiftc -O -warnings-as-errors -sdk "$sdk" -target "arm64-apple-macos$minimum_macos" \
     -module-cache-path "$package_root/.swift-module-cache" \
-    "$source_dir/Composition.swift" "$source_dir/Conversion.swift" "$source_dir/CandidateHistory.swift" "$source_dir/CandidatePanel.swift" \
+    "$source_dir/Composition.swift" "$source_dir/Conversion.swift" "$source_dir/NativeConversion.swift" "$source_dir/CandidateHistory.swift" "$source_dir/TypoDecision.swift" "$source_dir/CandidatePanel.swift" \
     "$source_dir/CandidateReports.swift" "$source_dir/CandidateReportWindow.swift" \
     "$source_dir/InterfaceLanguage.swift" "$source_dir/SettingsWindow.swift" "$source_dir/main.swift" \
     -o "$app/Contents/MacOS/$executable"

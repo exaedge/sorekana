@@ -1,0 +1,168 @@
+<?xml version='1.0' encoding='utf-8'?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 867 405" role="img" aria-labelledby="archify-diagram-title archify-diagram-description" xml:lang="ja" font-family="Arial, Hiragino Sans, sans-serif" width="867" height="405">
+        <title id="archify-diagram-title">Sorekana 0.3.0 — 端末内変換の構成</title>
+        <desc id="archify-diagram-description">Archifyで生成されたアーキテクチャ図です。</desc>
+
+        <defs>
+          <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+            <polygon points="0 0, 10 3.5, 0 7" fill="#94a3b8" />
+          </marker>
+          <marker id="arrowhead-emphasis" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+            <polygon points="0 0, 10 3.5, 0 7" fill="#34d399" />
+          </marker>
+          <marker id="arrowhead-security" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+            <polygon points="0 0, 10 3.5, 0 7" fill="#fb7185" />
+          </marker>
+          <marker id="arrowhead-dashed" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+            <polygon points="0 0, 10 3.5, 0 7" fill="#a78bfa" />
+          </marker>
+          <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+            <path d="M 40 0 L 0 0 0 40" stroke-width="0.5" stroke="#1e293b" fill="none" />
+          </pattern>
+        </defs>
+        <rect width="867" height="405" fill="#020617" /><rect width="867" height="405" fill="url(#grid)" />
+
+
+
+
+
+        <g>
+          <path d="M 186 77 L 322 77" fill="none" stroke="#0f172a" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none" />
+          <path d="M 186 77 L 322 77" stroke-width="1.5" marker-end="url(#arrowhead)" stroke="#94a3b8" fill="none" />
+        </g>
+        <g>
+          <path d="M 512 77 L 620 77" fill="none" stroke="#0f172a" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none" />
+          <path d="M 512 77 L 620 77" stroke-width="1.5" marker-end="url(#arrowhead)" stroke="#94a3b8" fill="none" />
+        </g>
+        <g>
+          <path d="M 512 91 L 558 91 Q 566 91 566 99 L 566 293 Q 566 301 574 301 L 620 301" fill="none" stroke="#0f172a" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none" />
+          <path d="M 512 91 L 558 91 Q 566 91 566 99 L 566 293 Q 566 301 574 301 L 620 301" stroke-width="1.5" marker-end="url(#arrowhead-dashed)" stroke="#a78bfa" fill="none" stroke-dasharray="4,4" />
+        </g>
+        <g>
+          <path d="M 417 120 L 417 265" fill="none" stroke="#0f172a" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none" />
+          <path d="M 417 120 L 417 265" stroke-width="1.5" marker-end="url(#arrowhead-dashed)" stroke="#a78bfa" fill="none" stroke-dasharray="4,4" />
+        </g>
+        <g>
+          <path d="M 322 104 L 219 104 Q 211 104 211 112 L 211 265" fill="none" stroke="#0f172a" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none" />
+          <path d="M 322 104 L 219 104 Q 211 104 211 112 L 211 265" stroke-width="1.5" marker-end="url(#arrowhead-dashed)" stroke="#a78bfa" fill="none" stroke-dasharray="4,4" />
+        </g>
+
+
+        <g id="node-app" aria-label="Sorekana.app にフォーカス、macOS入力ソース（Swift）, アーキテクチャコンポーネント">
+          <title>Sorekana.app · macOS入力ソース（Swift） · アーキテクチャコンポーネント · 読み・文脈</title>
+          <rect x="48" y="48" width="138" height="72" rx="8" fill="#0f172a" stroke="none" />
+          <rect x="48" y="48" width="138" height="72" rx="8" stroke-width="1.5" fill="#083344" fill-opacity="0.4" stroke="#22d3ee" />
+          <g aria-hidden="true" transform="translate(54 54) scale(0.6875)" fill="none" stroke="#22d3ee" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" color="#22d3ee">
+            <rect x="2" y="3" width="12" height="10" rx="2" />
+            <path d="M2 6.5h12" />
+            <circle cx="4.1" cy="4.8" r=".7" fill="currentColor" stroke="none" />
+            <circle cx="6.3" cy="4.8" r=".7" fill="currentColor" stroke="none" />
+          </g>
+          <text x="117" y="82" font-size="12.5" font-weight="600" text-anchor="middle" fill="#ffffff">Sorekana.app</text>
+        <text x="117" y="98" font-size="9" text-anchor="middle" fill="#94a3b8">macOS入力ソース（Swift）</text>
+        <text x="117" y="112" font-size="7" text-anchor="middle" fill="#22d3ee">読み・文脈</text>
+        </g>
+
+        <g id="node-control" aria-label="変換・候補制御 にフォーカス、Swift / 変換順序と順位付け, アーキテクチャコンポーネント">
+          <title>変換・候補制御 · Swift / 変換順序と順位付け · アーキテクチャコンポーネント · モデル切替・補正ロジック</title>
+          <rect x="322" y="48" width="190" height="72" rx="8" fill="#0f172a" stroke="none" />
+          <rect x="322" y="48" width="190" height="72" rx="8" stroke-width="1.5" fill="#064e3b" fill-opacity="0.4" stroke="#34d399" />
+          <g aria-hidden="true" transform="translate(328 54) scale(0.6875)" fill="none" stroke="#34d399" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" color="#34d399">
+            <path d="M6 3 3 8l3 5M10 3l3 5-3 5" />
+          </g>
+          <text x="417" y="82" font-size="11" font-weight="600" text-anchor="middle" fill="#ffffff">変換・候補制御</text>
+        <text x="417" y="98" font-size="10.5" text-anchor="middle" fill="#94a3b8">Swift / 変換順序と順位付け</text>
+        <text x="417" y="112" font-size="7" text-anchor="middle" fill="#34d399">モデル切替・補正ロジック</text>
+        </g>
+
+        <g id="node-native" aria-label="Core ML かな漢字変換 にフォーカス、kanakanji-encdec-35m, アーキテクチャコンポーネント">
+          <title>Core ML かな漢字変換 · kanakanji-encdec-35m · アーキテクチャコンポーネント · 既定 · INT8重み / CPU</title>
+          <rect x="620" y="48" width="192" height="72" rx="8" fill="#0f172a" stroke="none" />
+          <rect x="620" y="48" width="192" height="72" rx="8" stroke-width="1.5" fill="#064e3b" fill-opacity="0.4" stroke="#34d399" />
+          <g aria-hidden="true" transform="translate(626 54) scale(0.6875)" fill="none" stroke="#34d399" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" color="#34d399">
+            <path d="M6 3 3 8l3 5M10 3l3 5-3 5" />
+          </g>
+          <text x="716" y="82" font-size="12" font-weight="600" text-anchor="middle" fill="#ffffff">Core ML かな漢字変換</text>
+        <text x="716" y="98" font-size="10.5" text-anchor="middle" fill="#94a3b8">kanakanji-encdec-35m</text>
+        <text x="716" y="112" font-size="7" text-anchor="middle" fill="#34d399">既定 · INT8重み / CPU</text>
+        </g>
+
+        <g id="node-decision" aria-label="Core ML タイプミス判定 にフォーカス、8.6M 蒸留モデル, アーキテクチャコンポーネント">
+          <title>Core ML タイプミス判定 · 8.6M 蒸留モデル · アーキテクチャコンポーネント · 任意 · FP32 / CPU</title>
+          <rect x="620" y="265" width="207" height="72" rx="8" fill="#0f172a" stroke="none" />
+          <rect x="620" y="265" width="207" height="72" rx="8" stroke-width="1.5" fill="#064e3b" fill-opacity="0.4" stroke="#34d399" />
+          <g aria-hidden="true" transform="translate(626 271) scale(0.6875)" fill="none" stroke="#34d399" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" color="#34d399">
+            <path d="M6 3 3 8l3 5M10 3l3 5-3 5" />
+          </g>
+          <text x="723.5" y="299" font-size="12" font-weight="600" text-anchor="middle" fill="#ffffff">Core ML タイプミス判定</text>
+        <text x="723.5" y="315" font-size="10.5" text-anchor="middle" fill="#94a3b8">8.6M 蒸留モデル</text>
+        <text x="723.5" y="329" font-size="7" text-anchor="middle" fill="#34d399">任意 · FP32 / CPU</text>
+        </g>
+
+        <g id="node-data" aria-label="辞書・学習履歴 にフォーカス、SQLite / 端末内, アーキテクチャコンポーネント">
+          <title>辞書・学習履歴 · SQLite / 端末内 · アーキテクチャコンポーネント · 任意</title>
+          <rect x="322" y="265" width="190" height="72" rx="8" fill="#0f172a" stroke="none" />
+          <rect x="322" y="265" width="190" height="72" rx="8" stroke-width="1.5" fill="#4c1d95" fill-opacity="0.4" stroke="#a78bfa" />
+          <g aria-hidden="true" transform="translate(328 271) scale(0.6875)" fill="none" stroke="#a78bfa" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" color="#a78bfa">
+            <ellipse cx="8" cy="4" rx="5" ry="2" />
+            <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2" />
+          </g>
+          <text x="417" y="299" font-size="11" font-weight="600" text-anchor="middle" fill="#ffffff">辞書・学習履歴</text>
+        <text x="417" y="315" font-size="10.5" text-anchor="middle" fill="#94a3b8">SQLite / 端末内</text>
+        <text x="417" y="329" font-size="7" text-anchor="middle" fill="#a78bfa">任意</text>
+        </g>
+
+        <g id="node-legacy" aria-label="従来の変換経路 にフォーカス、ime.py + Python + llama.cpp, アーキテクチャコンポーネント">
+          <title>従来の変換経路 · ime.py + Python + llama.cpp · アーキテクチャコンポーネント · 選択時 · GGUF</title>
+          <rect x="48" y="265" width="179" height="72" rx="8" fill="#0f172a" stroke="none" />
+          <rect x="48" y="265" width="179" height="72" rx="8" stroke-width="1.5" fill="#064e3b" fill-opacity="0.4" stroke="#34d399" />
+          <g aria-hidden="true" transform="translate(54 271) scale(0.6875)" fill="none" stroke="#34d399" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" color="#34d399">
+            <path d="M6 3 3 8l3 5M10 3l3 5-3 5" />
+          </g>
+          <text x="137.5" y="299" font-size="14" font-weight="600" text-anchor="middle" fill="#ffffff">従来の変換経路</text>
+        <text x="137.5" y="315" font-size="10.5" text-anchor="middle" fill="#94a3b8">ime.py + Python + llama.cpp</text>
+        <text x="137.5" y="329" font-size="7" text-anchor="middle" fill="#34d399">選択時 · GGUF</text>
+        </g>
+
+
+        <g>
+          <rect x="225" y="57" width="58" height="14" rx="3" fill="#0f172a" stroke="none" />
+          <text x="254" y="67" font-size="9.8" font-weight="500" text-anchor="middle" fill="#94a3b8">読みと文脈</text>
+        </g>
+        <g>
+          <rect x="537" y="57" width="58" height="14" rx="3" fill="#0f172a" stroke="none" />
+          <text x="566" y="67" font-size="9.8" font-weight="500" text-anchor="middle" fill="#94a3b8">既定モデル</text>
+        </g>
+        <g>
+          <rect x="527.4" y="176" width="77.2" height="14" rx="3" fill="#0f172a" stroke="none" />
+          <text x="566" y="186" font-size="9.5" font-weight="500" text-anchor="middle" fill="#a78bfa">補正候補を比較</text>
+        </g>
+        <g>
+          <rect x="388" y="177" width="58" height="14" rx="3" fill="#0f172a" stroke="none" />
+          <text x="417" y="187" font-size="8" text-anchor="middle" fill="#a78bfa">参照・学習</text>
+        </g>
+        <g>
+          <rect x="172.4" y="164.5" width="77.2" height="14" rx="3" fill="#0f172a" stroke="none" />
+          <text x="211" y="174.5" font-size="9.5" font-weight="500" text-anchor="middle" fill="#a78bfa">旧モデル選択時</text>
+        </g>
+
+
+
+
+
+        <g>
+          <text x="40" y="369" font-size="12" font-weight="650" fill="#ffffff">凡例</text>
+          <g>
+            <rect x="40" y="380" width="16" height="10" rx="2.5" stroke-width="1" fill="#083344" fill-opacity="0.4" stroke="#22d3ee" />
+            <text x="62" y="389" font-size="10" font-weight="500" fill="#94a3b8">フロントエンド</text>
+          </g>
+          <g>
+            <rect x="192" y="380" width="16" height="10" rx="2.5" stroke-width="1" fill="#064e3b" fill-opacity="0.4" stroke="#34d399" />
+            <text x="214" y="389" font-size="10" font-weight="500" fill="#94a3b8">バックエンド</text>
+          </g>
+          <g>
+            <rect x="332" y="380" width="16" height="10" rx="2.5" stroke-width="1" fill="#4c1d95" fill-opacity="0.4" stroke="#a78bfa" />
+            <text x="354" y="389" font-size="10" font-weight="500" fill="#94a3b8">データベース</text>
+          </g>
+        </g>
+      </svg>

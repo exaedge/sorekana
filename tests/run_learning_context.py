@@ -1,8 +1,8 @@
-"""Compare candidate-learning context lengths with synthetic histories.
+"""Measure production candidate learning with synthetic histories.
 
 python3 tests/run_learning_context.py
-Uses all three local models once to obtain the same first candidates for
-every context length. No installed IME or actual history is accessed.
+Use --legacy-source with the earlier CandidateHistory.swift to reproduce the
+historical 3/6/8 comparison. No installed IME or actual history is accessed.
 """
 import argparse
 import base64
@@ -80,7 +80,11 @@ def background_context(index):
 def seed(database, events, length):
     with sqlite3.connect(database) as db:
         secret = db.execute("SELECT value FROM context_key WHERE id = 1").fetchone()[0]
+        def digest(context):
+            return base64.b64encode(hmac.digest(secret, context.encode(), "sha256")).decode()
+
         batch = []
+        long_batch = []
         for index in range(events):
             if index % 10 == 0:
                 reading = "けんとう"
@@ -88,17 +92,29 @@ def seed(database, events, length):
             else:
                 reading = "あ" + digits(index % 500, KANA, 3)
                 candidate = "合成" + digits(index % 500, KANA, 3)
-            digest = base64.b64encode(hmac.digest(secret, background_context(index)[-length:].encode(), "sha256")).decode()
-            batch.append((reading, candidate, digest, 2))
+            context = background_context(index)
+            short_key = digest(context[-(length or 3):])
+            batch.append((reading, candidate, short_key, 2))
+            # Seed mixed legacy and current choices when testing the production ranking.
+            if length is None and index % 2 == 0:
+                long_batch.append((reading, candidate, short_key, digest(context[-8:]), 2, 20000, 20030))
             if len(batch) == 2000 or index == events - 1:
                 db.executemany("""
                     INSERT INTO choices (reading,candidate,context,uses) VALUES (?,?,?,?)
                     ON CONFLICT(reading, candidate, context) DO UPDATE SET uses = MIN(uses + excluded.uses, 10000)
                     """, batch)
+                if long_batch:
+                    db.executemany("""
+                        INSERT INTO choice_contexts8 (reading,candidate,context3,context8,uses,first_observed_day,last_used_day)
+                        VALUES (?,?,?,?,?,?,?) ON CONFLICT(reading,candidate,context3,context8)
+                        DO UPDATE SET uses = uses + excluded.uses
+                        """, long_batch)
                 batch.clear()
+                long_batch.clear()
         rows, = db.execute("SELECT COUNT(*) FROM choices").fetchone()
         hot_rows, = db.execute("SELECT COUNT(*) FROM choices WHERE reading = 'けんとう'").fetchone()
-    return rows, hot_rows
+        long_rows = db.execute("SELECT COUNT(*) FROM choice_contexts8").fetchone()[0] if length is None else 0
+    return rows, hot_rows, long_rows
 
 
 def accuracy(questions, ranks):
@@ -121,13 +137,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--events", nargs="+", type=int, default=[0, 10000, 100000])
     parser.add_argument("--corpus", type=Path, help="Alternative synthetic TSV corpus")
+    parser.add_argument("--legacy-source", type=Path, help="Earlier CandidateHistory.swift for the historical suffix comparison")
     args = parser.parse_args()
     if not args.events or any(n < 0 or n > 1000000 for n in args.events):
         parser.error("events must be between 0 and 1000000")
     tests = Path(__file__).resolve().parent
     project = tests.parent
     macos = project / "macos"
-    source = macos / "CandidateHistory.swift"
+    source = args.legacy_source or macos / "CandidateHistory.swift"
     corpus = args.corpus or tests / "learning_context_cases.tsv"
     training, questions = cases(corpus)
     model_predictions(project, questions)
@@ -144,14 +161,15 @@ def main():
         fixture.write_text(json.dumps(fixture_data, ensure_ascii=False))
         original = source.read_text()
         target = ".trimmingCharacters(in: .whitespacesAndNewlines).suffix(3)"
-        if original.count(target) != 1:
+        if args.legacy_source and original.count(target) != 1:
             raise RuntimeError("CandidateHistory context boundary changed")
-        for length in (3, 6, 8):
-            isolated = build / source.name
-            isolated.write_text(original.replace(target, target.replace("suffix(3)", f"suffix({length})")))
+        for length in (3, 6, 8) if args.legacy_source else (None,):
+            isolated = build / "CandidateHistory.swift"
+            isolated.write_text(original.replace(target, target.replace("suffix(3)", f"suffix({length})"))
+                                if length is not None else original)
             program = build / "LearningContext"
             subprocess.run(["xcrun", "swiftc", "-O", "-warnings-as-errors", "-module-cache-path",
-                            build / "module-cache", isolated, macos / "Composition.swift", macos / "Conversion.swift",
+                            build / "module-cache", isolated, macos / "Composition.swift", macos / "Conversion.swift", macos / "NativeConversion.swift", macos / "TypoDecision.swift",
                             tests / "learning_context.swift", "-o", program], check=True)
             for events in args.events:
                 with tempfile.TemporaryDirectory(prefix="fixture-", dir=build) as directory:
@@ -161,10 +179,10 @@ def main():
                     env = {**os.environ, "LOCAL_IME_ASSETS": str(assets)}
                     subprocess.run([program, "initialize"], env=env, check=True)
                     database = assets / "learning" / "candidates.sqlite3"
-                    rows, hot_rows = seed(database, events, length)
+                    rows, hot_rows, long_rows = seed(database, events, length)
                     result = json.loads(subprocess.check_output([program, fixture], env=env, text=True))
-                    print(json.dumps({"context_length": length, "background_events": events,
-                                      "background_rows": rows, "hot_rows": hot_rows,
+                    print(json.dumps({"context_length": length if length is not None else "8+3", "background_events": events,
+                                      "background_rows": rows, "hot_rows": hot_rows, "background_long_rows": long_rows,
                                       "database_bytes": database.stat().st_size,
                                       "peak_rss_bytes": result["peakRSSBytes"],
                                       "metrics": {name: summarize(values) for name, values in result["samples"].items()},

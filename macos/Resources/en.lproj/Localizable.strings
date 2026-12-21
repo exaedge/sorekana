@@ -1,4 +1,5 @@
 "common.close" = "Close";
+"common.cancel" = "Cancel";
 "common.delete" = "Delete";
 "common.reading" = "Reading";
 "common.save" = "Save";
@@ -43,7 +44,21 @@
 
 "reports.title" = "Conversion Report Drafts";
 "reports.save_draft" = "Save Draft";
-"reports.export_completed" = "Export Completed Reports…";
+"reports.export_completed" = "Export…";
+"reports.delete_selected" = "Delete Selected";
+"reports.delete_exported" = "Delete Exported Reports…";
+"reports.report" = "Report";
+"reports.state" = "Status";
+"reports.state_draft" = "Draft";
+"reports.state_ready" = "Ready";
+"reports.state_exported" = "Exported";
+"reports.summary" = "%ld of %ld reports · %ld exported";
+"reports.save_first" = "Save your changes before continuing.";
+"reports.confirm_delete_exported" = "Delete %ld exported reports?";
+"reports.confirm_delete_exported_detail" = "Check the exported file before deleting these reports.";
+"reports.deleted_count" = "Deleted %ld reports.";
+"reports.delete_partial" = "Deleted %ld reports. %ld were retained.";
+"reports.exported_mark_failed" = "Exported %ld reports. Could not mark %ld as exported.";
 "reports.expected" = "Expected text";
 "reports.context" = "Context (optional)";
 "reports.context_placeholder" = "Only includes context you enter";
@@ -63,6 +78,7 @@
 "candidates.character_forms" = "Character Forms";
 "candidates.character_forms_shortcut" = "Character Forms (→)";
 "candidates.report_saved" = "Saved to Report Drafts";
+"candidates.report_limit" = "Report limit reached. Manage drafts in Settings.";
 "candidates.report_missing" = "Report a Missing Candidate…";
 "candidates.segment" = "Segment %1$ld/%2$ld  %3$@";
 "width.full" = "Full-width";

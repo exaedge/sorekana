@@ -64,6 +64,15 @@ python_stdlib='python/install/lib/python3.14'
     --exclude="$python_stdlib/turtle.py" \
     --exclude="$python_stdlib/turtledemo" \
     --exclude="$python_stdlib/lib-dynload/_tkinter.*" \
+    --exclude="$python_stdlib/xml" \
+    --exclude="$python_stdlib/xmlrpc" \
+    --exclude="$python_stdlib/lib-dynload/pyexpat.*" \
+    --exclude="$python_stdlib/lib-dynload/_elementtree.*" \
+    --exclude="$python_stdlib/lib-dynload/_test*" \
+    --exclude="$python_stdlib/lib-dynload/_ctypes_test.*" \
+    --exclude="$python_stdlib/lib-dynload/_xxtestfuzz.*" \
+    --exclude="$python_stdlib/lib-dynload/xxsubtype.*" \
+    --exclude="$python_stdlib/lib-dynload/_remote_debugging.*" \
     python/install/bin/python3 python/install/bin/python3.14 "$python_stdlib" python/licenses
 app_source="$(SOREKANA_INCLUDE_LEXICON=0 SOREKANA_PACKAGE_ZIP=0 sh "$project/macos/package.sh")"
 app="$build/payload/Sorekana.app"

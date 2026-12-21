@@ -2,25 +2,36 @@
 
 [日本語README](../README.md) · [English README](../README.en.md) · [取得先とSHA-256 / Downloads and checksums](#downloads-and-checksums)
 
+## Core ML
+
+v0.3.0のmacOS既定は `kanakanji-encdec-35m` のCore ML INT8。変換時のPythonとllama.cppは不要。 / The macOS v0.3.0 defaults to `kanakanji-encdec-35m` with Core ML INT8. No Python or llama.cpp is required at inference time for this model.
+
+ソースからビルドする場合は、[固定版](https://huggingface.co/yuuki14202028/kanakanji-encdec-35m/tree/91a8f2751d3313e63143edbf1055d47b620fab87) のファイルを `.local/models/kanakanji-encdec-35m-91a8f275/` に取得し、開発用Python 3.13の隔離環境で `torch==2.16.0`、`coremltools==9.0`、`safetensors==0.8.0` を用意する。下記で固定版のSHA-256を照合し、Encoder・Decoder、語彙、ライセンスを生成する。 / For a source build, obtain the pinned model files in the indicated local directory and install those dependencies in an isolated Python 3.13 environment. The following validates SHA-256 digests and creates the encoder, decoder, tokenizer and license notices.
+
+```sh
+python tools/build_encdec_coreml.py
+sh macos/package.sh
+```
+
+以下はCLIおよび従来のGGUFモデル用。 / The remaining instructions apply to the CLI and optional GGUF models.
+
 ## Requirements
 
-インストーラ版にはPython、推論ランタイム、既定のGGUFが付属する。CLIやソースビルドのZIPを使う場合や、別のモデルを使う場合は以下の手順で用意する。変換は端末内で実行する。 / The installer includes Python, the runtime, and the default GGUF. Follow this guide for the CLI, the ZIP built from source, or an additional model. Conversion runs on your Mac.
+インストーラ版にはPython、推論ランタイム、従来のGGUFが付属する。CLIや別のGGUFモデルを使う場合は以下の手順で用意する。変換は端末内で実行する。 / The installer includes Python, the runtime, and the legacy GGUF. Follow this guide for the CLI or an additional GGUF model. Conversion runs on your Mac.
 
 | 項目 / Component | 対応環境 / Requirement |
 | --- | --- |
 | Mac | Apple Silicon（arm64） |
-| CLI・入力ソース / CLI and input source | Python 3.14推奨 / recommended、`llama-completion` from `llama.cpp` |
+| CLI・GGUFモデル / CLI and GGUF models | Python 3.14推奨 / recommended、`llama-completion` from `llama.cpp` |
 | 入力ソースのビルド / Build tools | Icon Composer形式に対応したXcode / Xcode with Icon Composer support |
 | 入力ソースのビルド設定 / Input source deployment target | macOS 15.0 |
 | 変換を実機で検証した最古のバージョン / Earliest macOS version tested for conversion | macOS 27.2 |
 
-macOS 15での実機検証は未実施。 / Testing on macOS 15 is pending.
+Core ML変換をmacOS 27.3で確認した。macOS 15での実機検証は未実施。 / Core ML conversion was tested on macOS 27.3. Testing on macOS 15 is pending.
 
 ## Python runtime
 
-公開試用版 v0.2.10 はmacOS 27.3で展開し、同梱のPython 3.14.11と既定モデルの変換を確認した。 / The v0.2.10 preview was extracted on macOS 27.3 and conversion was verified with the bundled Python 3.14.11 and default model.
-
-macOS 27.2でPython 3.14.10を使いCLIの変換と入力ソースの自己テストを確認した。インストーラ版の入力ソースは既定で同梱Pythonを使う。ソースビルド版は明示設定がなければ `/usr/bin/python3` を使う。この検証機の `/usr/bin/python3` は3.9.6で、Python 3.9の上流サポートは2025年10月31日に終了した。 / CLI conversion and the input source self-test passed on macOS 27.2 with Python 3.14.10. The installer’s input source uses bundled Python by default. A build from source uses `/usr/bin/python3` unless configured otherwise. On the test Mac, `/usr/bin/python3` was version 3.9.6. Upstream support for Python 3.9 ended on October 31, 2025. [Pythonのサポート状況 / Python version status](https://devguide.python.org/versions/)
+macOS 27.2でPython 3.14.10を使いCLIの変換と入力ソースの自己テストを確認した。入力ソースの既定は `/usr/bin/python3`。この検証機では3.9.6で、Python 3.9の上流サポートは2025年10月31日に終了した。 / CLI conversion and the input source self-test passed on macOS 27.2 with Python 3.14.10. The input source defaults to `/usr/bin/python3`, which was 3.9.6 on the test Mac. Upstream support for Python 3.9 ended on October 31, 2025. [Pythonのサポート状況 / Python version status](https://devguide.python.org/versions/)
 
 入力ソースで別途入れたPython 3.14を使うには、`python3.14` がターミナルで実行できる状態で、次を実行する。 / To use Python 3.14 in the input source, run the following once `python3.14` is available in your terminal.
 
@@ -36,7 +47,7 @@ python_path="$(python3.14 -c 'import sys; print(sys.executable)')" &&
 
 ## Downloads and checksums
 
-- CLIやソースビルドのZIPを使う場合は、`llama-completion` と同じ配布物のライブラリをまとめて `.local/runtime/` に置く。macOS arm64では `llama.cpp` b12974（`72a780e6a`）で変換を確認済み。別の版を使う場合は、対応GGUFの読み込みと下の変換例で動作を確認する。 / For the CLI or a ZIP built from source, put `llama-completion` and the libraries from the same distribution in `.local/runtime/`. Conversion was tested with `llama.cpp` b12974 (`72a780e6a`) on macOS arm64. If you use a different build, check that it loads your GGUF and runs the sample conversion below. [動作確認済みの配布版 / Tested release](https://github.com/ggml-org/llama.cpp/releases/tag/b12974)
+- `llama-completion` と同じ配布物のライブラリをまとめて `.local/runtime/` に置く。macOS arm64では `llama.cpp` b12974（`72a780e6a`）で変換を確認済み。別の版を使う場合は、対応GGUFの読み込みと下の変換例で動作を確認する。 / Put `llama-completion` and the libraries from the same distribution in `.local/runtime/`. Conversion was tested with `llama.cpp` b12974 (`72a780e6a`) on macOS arm64. If you use a different build, check that it loads your GGUF and runs the sample conversion below. [動作確認済みの配布版 / Tested release](https://github.com/ggml-org/llama.cpp/releases/tag/b12974)
 - 表から対応GGUFを1つ取得し、ファイル名を保ったまま `.local/models/` に置く。 / Download one of the GGUF files below and keep its original name in `.local/models/`.
 - 下のSHA-256は記載の配布ファイルに対応する。`shasum -a 256 <file>` で照合する。 / The checksums below apply to the listed files. Verify them with `shasum -a 256 <file>`.
 
@@ -52,6 +63,17 @@ b266784179d9528b05762fa2b1721fddd9d928eddca3c4a8e6b10b6ead57dbdc  llama-b12974-b
 80482707513d6b67dafc31774371cf95d765542abf8d74eebf5f32f92d788bd3  jinen-v2-small-Q5_K_M.gguf
 24ff3af5db712fbbb4aa9254ee28ec4d731207134471ab68b06c1828726284c2  jinen-v2-xsmall-Q5_K_M.gguf
 ```
+
+## タイプミス判定（0.2.13以降） / Typo decisions (0.2.13 and later)
+
+v0.3.0の試用インストーラには8.6MのCore ML判定モデルを同梱する。補正候補の生成に必要な拡張辞書はソースビルド時に別途用意する。重みと辞書データはGit管理外に置く。以下のローカル資材が揃っている場合、`macos/package.sh` がアプリに収録する。 / The v0.3.0 preview installer includes the 8.6M Core ML decision model. The optional dictionary required for typo correction candidate generation is added at source build time. Model weights and dictionary data are kept outside Git. The build script embeds these local assets when available.
+
+- `.local/models/typo-decision-student-20261220/` — `student.mlpackage`, `tokenizer.bin`, `LICENSE`, `NOTICE.txt`
+- `.local/dictionaries/ja-lexicon/` — `words.sqlite3`, `NOTICE.txt`
+
+公開試用版の判定モデルはコンパイル済みで、モデル重みはソースリポジトリに含まれない。公開pkgを `pkgutil --expand-full` で展開し、ソースからビルドしたアプリの `Contents/Resources/` に配布物の `typo-decision/` ディレクトリをコピーして、アドホック署名をやり直せば、同じ判定資材を利用できる。 / The preview contains a compiled decision model. Model weights are outside the source repository. To reuse the same decision assets in a source build, expand the release package with `pkgutil --expand-full`, copy its entire `typo-decision/` directory into the built app’s `Contents/Resources/`, then reapply the ad hoc code signature.
+
+拡張辞書を用いると、判定モデルがない場合も補正候補の生成を利用できる。`SOREKANA_INCLUDE_DECISION=0` を指定したビルドでは判定モデルを同梱しない。 / With the optional dictionary, correction candidate generation remains available without the decision model. Set `SOREKANA_INCLUDE_DECISION=0` to omit the model from a source build.
 
 ## CLIで試す
 
@@ -76,9 +98,9 @@ mkdir -p "$assets/models"
 cp -n "$weights" "$assets/models/"
 ```
 
-1. `models/` では表のファイル名を使う。インストーラ版は同梱の `llama-completion` を使える。ソースビルドのZIPでは、`runtime/` に `llama-completion` とその同梱ライブラリを配置する。
+1. `runtime/` に `llama-completion` とその同梱ライブラリがあることを確認する。`models/` では表のファイル名を使う。
 2. 入力メニューでSorekanaを選び、「Sorekana 設定…」または「それかな 設定…」を開く。
-3. モデルを選ぶと設定が自動保存される。テキスト欄で `henkan'notesuto` と入力してSpaceで変換する。設定は次の変換から反映される。
+3. モデルを選んで保存し、テキスト欄で `henkan'notesuto` と入力してSpaceで変換する。設定は次の変換から反映される。
 
 「表示言語」はSorekanaの画面表示を切り替える設定で、モデル選択とは独立している。 / Use Display language to change the interface labels. Model selection is a separate setting.
 

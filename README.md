@@ -2,7 +2,7 @@
 
 [English README](README.en.md)
 
-Sorekana（それかな）は、ExaEdgeが開発するApple Silicon搭載Mac向けの日本語入力システム（IME）です。Mac上で動くAIモデルが文脈を使ってかな漢字変換し、対応モデルを切り替えられます。開発者向けOSSプレビューとして、ソースコード、CLI、ビルド手順を公開しています。
+Sorekana（それかな）は、ExaEdgeが開発するApple Silicon搭載Mac向けの日本語入力システム（IME）です。端末内AIが文脈を使ってかな漢字変換し、拡張辞書を組み合わせるとローマ字入力の打ち間違いにも対応します。v0.3.0ではCore ML向けに最適化した変換モデルを既定とします。開発者向けOSSプレビューとしてソースコード、CLI、ビルド手順を公開しています。
 
 [Macで試す](#インストーラで始める) · [開発者向けのCLIとソースビルド](#開発者向け) · [ロードマップ](ROADMAP.md)
 
@@ -12,60 +12,48 @@ Sorekana（それかな）は、ExaEdgeが開発するApple Silicon搭載Mac向�
 
 ### インストーラで始める
 
-Apple Silicon搭載Mac向けの公開試用版は v0.2.10 です。開発者向けOSSプレビューのこの `.pkg` は未署名・未公証で、Python、推論ランタイム、既定のかな漢字変換モデルを同梱します。拡張候補用の辞書は同梱していません。自己責任でお試しください。
+Apple Silicon搭載Mac向けのv0.3.0は、未署名・未公証の開発者向けOSSプレビューです。自己責任でお試しください。
 
-macOS 27.3でパッケージを展開し、同梱モデルによる変換を確認しました。別のMacへの新規インストールは未検証です。入力ソースのビルドターゲットはmacOS 15.0で、macOS 15での実機検証は未実施です。 [動作環境](docs/models.md#requirements)
-
-1. [v0.2.10の試用版とSHA-256](https://github.com/exaedge/sorekana/releases/tag/v0.2.10)のページで `Sorekana-0.2.10-macos-arm64.pkg` をダウンロードし、ダブルクリックしてインストールします。
+1. [v0.3.0の試用版とSHA-256](https://github.com/exaedge/sorekana/releases/tag/v0.3.0)のページで `Sorekana-0.3.0-macos-arm64.pkg` をダウンロードし、ダブルクリックしてインストールします。
 2. 「システム設定」→「キーボード」→「テキスト入力」の「編集」→「＋」を開き、日本語の「それかな」または「Sorekana」を追加します。一覧に表示されなければ、再ログインして確認します。
-3. 入力メニューで「それかな」を選びます。テキストエディットで `henkann` と入力してSpaceを押すと「変換」になります。Returnで確定します。
 
 ダブルクリックして開けなかったら、「システム設定」→「プライバシーとセキュリティ」を開き、画面下部の「セキュリティ」に対象のファイル名が表示されていれば「このまま開く」を押し、確認画面で「開く」を選びます。 [Appleの案内](https://support.apple.com/ja-jp/102445)
 
-### 主な機能と設定
+### 主な機能
 
 <img src="docs/assets/candidate-panel-expanded.png" width="224" alt="2列に展開した変換候補一覧（合成候補での表示例）">
 
-入力ソースで `nan'nohito` と入力し、Spaceで「なんのひと」を「何の人」に変換し、Returnで確定できる。
-
-- Spaceで第1候補を表示し、もう一度押すと候補一覧が開く。通常は1列・最大9候補で、「さらに表示」から2列の一覧へ展開できる。数字キーでの候補選択やShift＋↑／↓での候補群の移動に対応する。
-- 候補の順位付けと表示を改善し、2列表示でも選択中の候補を個別に強調する。設定から選択色と背景色をカスタマイズできる。
+- Core ML向けに最適化した35Mパラメータのかな漢字変換モデルが、読みと文脈から端末内で変換する。
+- Spaceで第1候補を表示し、もう一度押すと候補一覧が開く。通常は1列・最大9候補で、「さらに表示」から2列の一覧へ展開できる。数字キーでの候補選択やShift＋↑／↓での候補群の移動に対応し、2列表示でも選択中の候補を個別に強調する。
 - 候補一覧の「文字種（→）」から、ひらがな、カタカナ、半角・全角の英字などを選べる。変換中にShift＋←／→を押すと変換範囲を調整できる。
-- 入力メニューの「それかな 設定…」からモデル、数字の幅、句読点、候補一覧の配色などを変更できる。設定は変更時に自動保存される。 [モデル導入ガイド](docs/models.md)
-- 候補学習を有効にすると、確定した候補が同じ文脈の変換で優先される。文節ごとの確定や、次の文字の入力による選択済み候補の自動確定も学習対象になる。学習データは端末内に保存され、「学習履歴…」から候補ごとに削除できる。
-- 任意の拡張候補用辞書を追加した環境では、同音異義語の候補を拡充し、ローマ字の打ち間違いを補正した候補も提示する。辞書は公開試用版のインストーラには含まれない。 [ビルドと辞書の準備](#ビルドと合成入力での検証)
-- 候補不足の報告案内を有効にすると、同じ入力欄・位置・文脈で同じ読みの変換を短時間に2回Escで取り消した後、3回目の変換で候補一覧に報告ボタンが出る。ボタンを押すと読みが端末内に下書きとして保存される。
+- 任意の拡張辞書を加えたソースビルドでは、同音異義語やローマ字の打ち間違いの補正候補を生成できる。判定モデルがある場合は端末内AIで元の変換と比較し、条件を満たす候補を優先する。
+- 改行をまたぐ文脈を条件に応じて利用する。候補学習を有効にすると、直前8文字の一致を優先し、該当がなければ同一行の直前3文字で候補が一意になる場合に学習結果を利用する。文節ごとの確定や、次の文字の入力による選択済み候補の自動確定も学習対象になる。学習データは端末内に保存され、「学習履歴…」から候補ごとに削除できる。
+- 候補不足の報告案内を有効にすると、同じ入力欄・位置・文脈で同じ読みの変換を短時間に2回Escで取り消した後、3回目の変換で候補一覧に報告ボタンが出る。報告は端末内で下書きとして保存し、編集・JSONL書き出し・書き出し済み報告の一括削除ができる。
 
-Sorekana設定の「表示言語」または「Display language」で「日本語」か「English」を選ぶ。初期値は日本語で、設定画面や候補欄のラベルが切り替わる。どちらの表示言語でも日本語の入力・変換に同じモデルを使える。
+### 設定
+
+<img src="docs/assets/sorekana-settings-ja.png" width="320" alt="Sorekana v0.3.0の日本語設定画面">
+
+入力メニューの「それかな 設定…」から、モデル、数字の幅、句読点、候補一覧の選択色・背景色などを変更できる。設定は変更時に自動保存される。 [モデル導入ガイド](docs/models.md)
+
+「表示言語」または「Display language」で日本語とEnglishを選べる。初期値は日本語で、どちらの表示言語でも日本語の入力・変換に同じモデルを使える。
 
 ## 開発者向け
 
-### 起動
+### 変換アーキテクチャ
 
-[対応環境と導入ガイド](docs/models.md)に従い、推論ランタイムと既定モデル `kanakanji-edge-33m` を用意する。リポジトリ直下で次の例を試せる。
+v0.3.0のmacOS入力ソースは、SwiftからCore MLを直接実行する構成へ移行した。読みと直前の文脈を利用し、端末内で候補の生成・判定・順位付けを行う。既定の変換経路は変換時にPythonやllama.cppを必要としない。
 
-```sh
-printf '%s\n' 'へんかんのてすと' | python3 ime.py
-printf '%s\n' 'いいてんきです' | python3 ime.py --context '今日は'
-```
+[![Sorekana 0.3.0の変換構成図。Swiftの変換制御から、既定のCore MLかな漢字変換モデル、タイプミス判定モデル、辞書・学習履歴、選択可能な従来モデルにつながる。](docs/assets/sorekana-coreml-ja.svg)](docs/assets/sorekana-coreml-ja.svg)
 
-既定モデルでは「へんかんのてすと」が「変換のテスト」になる。`--list-models` で対応モデルを確認できる。別のモデルを使う場合は、用意したモデルのIDを `--model` で指定する。
-
-### 導入構成
-
-試用ZIPを使う場合の構成です。
-
-[![Sorekanaの導入構成。アプリに同梱されたime.pyをPythonで実行し、llama.cppが利用者の選んだGGUFで端末内推論する。辞書は任意。](docs/assets/sorekana-installation-r5-ja.svg)](docs/assets/sorekana-installation-r5-ja.svg)
-
-Apple Silicon搭載Mac（arm64）のmacOS 27.2で、Python 3.14.10と `llama.cpp` の `llama-completion`（b12974）を使い、CLIとmacOS入力ソースの変換を確認した。入力ソースのビルドターゲットはmacOS 15.0。macOS 15での動作は未検証。 [動作環境と取得先](docs/models.md#requirements)
-
-- 試用ZIPには、macOSの入力ソースと設定画面を提供する `Sorekana.app` が入る。アプリに同梱する `ime.py` がかな漢字変換を受け持ち、同じコードをCLIからも使える。
-- CLIやソースビルドのZIPでは、Python 3.14（推奨）、`llama.cpp` の `llama-completion` と同じ配布物のライブラリ、対応するGGUFモデルを別途用意する。Pythonが変換コードを実行し、ランタイムがモデルを読み込んでMac上で推論する。
-- 既定モデルは `kanakanji-edge-33m`。対応モデルは同じアプリとランタイムで切り替えられる。拡張候補用の辞書は任意で、試用ZIPをビルドするときに追加できる。 [ビルドと辞書の準備](#ビルドと合成入力での検証)
+- かな漢字変換は、yuuki14202028の `kanakanji-encdec-35m` をExaEdgeがCore ML向けに最適化したモデル（35M、INT8重み・FP16演算、CPU）を既定とする。Encoderが読みを処理し、Decoderが文脈に応じた変換を生成する。第1候補を先行表示し、続いて幅10のbeam探索で候補を追加する。
+- Swiftの補正ロジックがタイプミスの代替読みと候補を生成する。判定資材がある場合、8.6Mの蒸留判定モデル（Core ML FP32、CPU）が元の変換と補正候補を比較し、条件を満たす候補を優先する。
+- 拡張辞書があれば同音異義語などを追加し、候補学習が有効なら確定候補・読み・文脈の照合値（HMAC）などを端末内のSQLiteに記録して順位付けに反映する。
+- 従来のGGUFモデルも設定で選択できる。Pythonと `llama.cpp` を用いる既存経路はCLIでも利用できる。 [モデルと動作環境](docs/models.md)
 
 [手動で入力ソースを追加する](#自分のmacで使う場合)
 
-### 署名・公証済みパッケージの公開後にターミナルで導入する
+### ターミナルやエージェントからインストールする
 
 署名・公証済みの配布用 `.pkg` が公開されたら、ダウンロードしたファイルのパスを指定してインストールできます。続いて[入力ソースを追加](#インストーラで始める)します。
 
@@ -77,7 +65,7 @@ Apple Silicon搭載Mac（arm64）のmacOS 27.2で、Python 3.14.10と `llama.cpp
 
 ### ビルドと合成入力での検証
 
-リポジトリ直下で `sh macos/package.sh` を実行する。スクリプトが表示する場所に、アドホック署名済みの `Sorekana.app` と試用ZIPが生成される。拡張候補用の辞書を同梱するには、先に `python3 tools/build_ja_lexicon.py` を実行する。 [辞書の配布条件](THIRD_PARTY_NOTICES.md#拡張候補用の辞書データ)
+[Core ML変換モデルの準備](docs/models.md#core-ml)を行い、リポジトリ直下で `sh macos/package.sh` を実行する。スクリプトが表示する場所に、アドホック署名済みの `Sorekana.app` と試用ZIPが生成される。拡張候補用の辞書を同梱するには、先に `python3 tools/build_ja_lexicon.py` を実行する。 [辞書の配布条件](THIRD_PARTY_NOTICES.md#拡張候補用の辞書データ)
 
 ビルド後は `app` を実際のパスに置き換え、署名と変換動作を確認できる。
 
@@ -89,6 +77,12 @@ LOCAL_IME_ASSETS="$PWD/.local" "$app/Contents/MacOS/Sorekana" --self-test
 
 ### 自分のMacで使う場合
 
+署名・公証済みの `Sorekana.app` を `~/Library/Input Methods/` にコピーする。[入力ソースの追加](#インストーラで始める)手順の2を行う。 [Appleの入力ソース設定](https://support.apple.com/ja-jp/guide/mac-help/mchl84525d76/27/mac/27)
+
+### 従来GGUFモデルとCLI
+
+従来のGGUFモデルをアプリやCLIで使う場合は、次の手順で追加する。
+
 1. Pythonを用意する。Python 3.14をインストールした場合は、入力ソースで使う実行ファイルを指定する。 [Pythonの指定方法](docs/models.md#python-runtime)
 2. [ランタイムとモデルの取得手順](docs/models.md#downloads-and-checksums)に従って、`~/Library/Application Support/Local-IME/runtime/` に `llama-completion` とその同梱ライブラリをまとめて配置し、`~/Library/Application Support/Local-IME/models/` に `kanakanji-edge-33m-Q8_0.gguf` を置く。CLI用のファイルも利用できる。リポジトリ直下の `.local/runtime/` と `.local/models/` にファイルがあり、Mac側の配置先が空なら、次のコマンドでコピーできる。
 
@@ -99,7 +93,21 @@ LOCAL_IME_ASSETS="$PWD/.local" "$app/Contents/MacOS/Sorekana" --self-test
    ditto "$PWD/.local/models" "$assets/models"
    ```
 
-3. 署名・公証済みの `Sorekana.app` を `~/Library/Input Methods/` にコピーする。[入力ソースを追加して変換を試す](#インストーラで始める)手順の2〜3を行う。 [Appleの入力ソース設定](https://support.apple.com/ja-jp/guide/mac-help/mchl84525d76/27/mac/27)
+[対応環境と導入ガイド](docs/models.md)に従い、推論ランタイムとCLIの既定モデル `kanakanji-edge-33m` を用意する。リポジトリ直下で次の例を試せる。
+
+```sh
+printf '%s\n' 'へんかんのてすと' | python3 ime.py
+printf '%s\n' 'いいてんきです' | python3 ime.py --context '今日は'
+```
+
+既定モデルでは「へんかんのてすと」が「変換のテスト」になる。`--list-models` で対応モデルを確認できる。別のモデルを使う場合は、用意したモデルのIDを `--model` で指定する。
+
+<details>
+<summary>従来のGGUF・CLI構成図</summary>
+
+[![Sorekanaの従来構成。Pythonがime.pyを実行し、llama.cppが選択したGGUFを使って端末内推論する。](docs/assets/sorekana-installation-r5-ja.svg)](docs/assets/sorekana-installation-r5-ja.svg)
+
+</details>
 
 ### 変換の評価
 
@@ -111,13 +119,25 @@ python3 tests/run_implicit_commit.py
 python3 tests/run_ja_conversion_cases.py --model kanakanji-edge-33m --output .local/ja-conversion-results.tsv
 ```
 
+## v0.3.0について
+
+Core MLへの移行、拡張辞書を利用するタイプミス補正のAI判定、改行をまたぐ文脈と候補学習、候補不足報告の管理を更新した。
+
+公開試用版にはCore MLの変換・判定モデル、従来GGUFモデルと実行環境を同梱する。拡張辞書は別途ソースビルド時に用意する。既存の設定で従来モデルを指定している場合は設定画面から35Mモデルに切り替えられる。
+
+動作確認はApple Silicon搭載MacのmacOS 27.3で実施。ビルドターゲットはmacOS 15.0。macOS 15での実機検証と、別のMacへの新規インストールは未実施。配布物の詳細は[v0.3.0のRelease](https://github.com/exaedge/sorekana/releases/tag/v0.3.0)を参照。 [動作環境](docs/models.md#requirements)
+
 ## Sorekana本体のライセンス
 
-Copyright 2026 ExaEdge. 自作のソースコード、ビルドスクリプト、公開文書、合成テストにはApache License 2.0を適用する。公式のアプリアイコン、入力メニュー用アイコン、ExaEdgeロゴは適用対象外。 [LICENSE](LICENSE) · [適用範囲と第三者資材](THIRD_PARTY_NOTICES.md)
+Copyright 2026 ExaEdge. 自作のソースコード、ビルドスクリプト、公開文書、合成テストにはApache License 2.0を適用する。公開リポジトリのプレビュー用アイコンには同ライセンスを適用する。公式のアプリアイコン、入力メニュー用アイコン、ExaEdgeロゴは適用対象外。 [LICENSE](LICENSE) · [適用範囲と第三者資材](THIRD_PARTY_NOTICES.md)
 
-## 既定モデルと実行環境のライセンス
+## モデルと実行環境のライセンス
 
-CLIやソースビルドのZIPでは、モデルと実行環境を別途取得する。取得先の固定版、SHA-256、モデルの選び方は導入ガイドを参照。 [モデル導入ガイド](docs/models.md) · [第三者資材とライセンス](THIRD_PARTY_NOTICES.md)
+- macOS版の既定 `kanakanji-encdec-35m` は Apache-2.0。Core MLへの変換・INT8重み圧縮の通知を開発版アプリに同梱する。 [固定版](https://huggingface.co/yuuki14202028/kanakanji-encdec-35m/tree/91a8f2751d3313e63143edbf1055d47b620fab87)
+
+8.6Mの判定モデルの教師モデルと開発版アプリに同梱する通知については[第三者資材とライセンス](THIRD_PARTY_NOTICES.md)を参照。
+
+CLIやGGUFモデルを使う場合は、モデルと実行環境を別途取得する。取得先の固定版、SHA-256、モデルの選び方は導入ガイドを参照。 [モデル導入ガイド](docs/models.md) · [第三者資材とライセンス](THIRD_PARTY_NOTICES.md)
 
 - `kanakanji-edge-33m` の重みとモデル作者が追加した制御トークン3個は Apache-2.0。重みを再配布する場合はライセンス本文を添付し、改変箇所と該当する上流の表示を保持する。 [固定版モデルカード](https://huggingface.co/yuuki14202028/kanakanji-edge-33m/resolve/da588df2db17e5ab69316986823806ec5f911450/README.md) · [固定版LICENSE](https://huggingface.co/yuuki14202028/kanakanji-edge-33m/resolve/da588df2db17e5ab69316986823806ec5f911450/LICENSE) · [Apache-2.0の配布条件（第4条）](https://www.apache.org/licenses/LICENSE-2.0.html)
 - GGUFに内蔵される京都大学 `ku-nlp/gpt2-small-japanese-char` 由来の語彙とマージ規則は CC BY-SA 4.0。GGUFを再配布する場合は、重みの表示に加え、ku-nlpへの帰属、ライセンスへのリンク、改変した場合はその表示を含める。語彙やマージ規則の翻案を配布する場合は継承条項も適用される。 [モデルカード](https://huggingface.co/yuuki14202028/kanakanji-edge-33m?library=transformers#ライセンス) · [ku-nlp](https://huggingface.co/ku-nlp/gpt2-small-japanese-char) · [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/legalcode)

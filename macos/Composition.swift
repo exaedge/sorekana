@@ -48,6 +48,41 @@ struct LiteralCandidate: Equatable {
     let prefix: String
 }
 
+struct CorrectionGroup: Codable, Equatable {
+    let reading: String
+    let words: [String]
+}
+
+struct CorrectionPool {
+    let groups: [CorrectionGroup]
+    let candidates: [String]
+
+    init(groups: [CorrectionGroup], excluding ordinary: [String], limit: Int = 30) {
+        var seen = Set(ordinary)
+        let normal = seen
+        var words: [String] = []
+        var selected = Array(repeating: [String](), count: groups.count)
+        let depth = groups.map { $0.words.count }.max() ?? 0
+        // Expose one spelling per reading before expanding the spellings of any reading.
+        outer: for index in 0..<depth {
+            for (position, group) in groups.enumerated() where group.words.indices.contains(index) {
+                let word = group.words[index]
+                if normal.contains(word) { continue }
+                if !seen.contains(word) {
+                    if words.count == limit { break outer }
+                    seen.insert(word)
+                    words.append(word)
+                }
+                selected[position].append(word)
+            }
+        }
+        self.groups = zip(groups, selected).compactMap { group, words in
+            words.isEmpty ? nil : CorrectionGroup(reading: group.reading, words: words)
+        }
+        candidates = words
+    }
+}
+
 struct ConversionRequest: Equatable {
     let id = UUID()
     let prefix: String
@@ -66,6 +101,20 @@ struct ConversionRequest: Equatable {
     func correctionSuggestions() -> [String] {
         guard let typoKeys, let lexicon = ReadingLexicon.shared else { return [] }
         return lexicon.suggestions(for: typoKeys, original: reading, alternate: alternateReading)
+    }
+
+    func correctionGroups() -> [CorrectionGroup] {
+        guard let typoKeys, let lexicon = ReadingLexicon.shared else { return [] }
+        return lexicon.correctionGroups(for: typoKeys, original: reading, alternate: alternateReading)
+    }
+
+    func correctionPool(excluding ordinary: [String]) -> CorrectionPool {
+        guard typoKeys != nil else { return CorrectionPool(groups: [], excluding: ordinary) }
+        let groups = correctionGroups()
+        guard !groups.isEmpty else { return CorrectionPool(groups: [], excluding: ordinary) }
+        let normalSpellings = ReadingLexicon.shared?.spellings(for: [reading, alternateReading].compactMap { $0 }) ?? []
+        let forms = [reading, Composition.katakana(reading)] + (alternateReading.map { [$0] } ?? []) + (latin.map { [$0.text] } ?? [])
+        return CorrectionPool(groups: groups, excluding: ordinary + normalSpellings + forms)
     }
 }
 
@@ -180,7 +229,7 @@ struct Composition {
     private(set) var displayedRequest: ConversionRequest?
     private var ordinaryCandidates: [String] = []
     private var correctionCandidates: Set<String> = []
-    private var alternateCandidate: String?
+    private var alternateCandidates: Set<String> = []
     private var characterForms: [LiteralCandidate] = []
     private(set) var showingCharacterForms = false
     private var ordinarySelection = 0
@@ -211,7 +260,7 @@ struct Composition {
             } else if candidate != primary, candidate != Self.katakana(primary) {
                 reading = ReadingLexicon.shared?.reading(of: candidate, among: [Self.katakana(primary), Self.katakana(alternate)])
                     .map { $0 == Self.katakana(alternate) ? alternate : primary }
-                    ?? (candidate == alternateCandidate ? alternate : primary)
+                    ?? (alternateCandidates.contains(candidate) ? alternate : primary)
             }
         }
         guard let entry = CandidateHistory.candidate(candidate, for: displayedRequest, reading: reading) else { return nil }
@@ -397,8 +446,9 @@ struct Composition {
             ? LiteralCandidate(text: typedLatin, prefix: String(textPrefix.dropLast(asciiPrefix.count))) : nil
         let typoKeys = textPrefix.isEmpty && Romaji.canCorrect(roman, reading: kana) ? roman : nil
         if let latin, kana.contains(where: Self.isASCIILetter) || (roman.isEmpty && !asciiPrefix.isEmpty) {
+            let left = String(String.UnicodeScalarView(((context() ?? "") + latin.prefix).unicodeScalars.suffix(64)))
             var local = ConversionRequest(prefix: latin.prefix, reading: String(text.dropFirst(latin.prefix.count)),
-                                          latin: latin, typoKeys: typoKeys)
+                                          context: left, latin: latin, typoKeys: typoKeys)
             local.localCandidates = [latin.text] + local.correctionSuggestions()
             request = local
             return local
@@ -520,7 +570,7 @@ struct Composition {
     }
 
     mutating func finishConversion(_ completed: ConversionRequest, candidates results: [String],
-                                   alternateCandidate: String? = nil) -> Bool {
+                                   alternateCandidate: String? = nil, preferredCorrections: [String] = []) -> Bool {
         guard request == completed else { return false }
         request = nil
         guard !results.isEmpty || ranges != nil else {
@@ -529,7 +579,7 @@ struct Composition {
         }
         displayedRequest = completed
         hasConversionResult = !results.isEmpty
-        self.alternateCandidate = alternateCandidate
+        alternateCandidates = Set(alternateCandidate.map { [$0] } ?? [])
         var seen: Set<String> = []
         let defaults = completed.localCandidates == nil ? [completed.reading, Self.katakana(completed.reading)] : []
         let latin = completed.latin.map { [$0.text] } ?? []
@@ -547,6 +597,14 @@ struct Composition {
         let alternateKana = completed.preeditKeys == nil ? [] : (completed.alternateReading.map { [$0] } ?? [])
         ordinaryCandidates = (converted + defaults + latin + (chosen.map { [$0] } ?? []) + alternateKana)
             .filter { seen.insert($0).inserted }
+        let preferred = preferredCorrections.filter { word in
+            completed.localCandidates == nil ? !ordinaryCandidates.contains(word) : word != results.first
+        }
+        if !preferred.isEmpty {
+            ordinaryCandidates.removeAll { preferred.contains($0) }
+            ordinaryCandidates.insert(contentsOf: preferred, at: 0)
+            correctionCandidates.formUnion(preferred)
+        }
         if let chosen, let index = candidates.firstIndex(of: chosen) {
             selection = index
             choseCandidate = activePart?.learnedChoice != nil
@@ -556,7 +614,7 @@ struct Composition {
         return true
     }
 
-    fileprivate static func katakana(_ reading: String) -> String {
+    static func katakana(_ reading: String) -> String {
         String(String.UnicodeScalarView(reading.unicodeScalars.map { scalar in
             (0x3041...0x3096).contains(scalar.value) ? Unicode.Scalar(scalar.value + 0x60) ?? scalar : scalar
         }))
@@ -592,20 +650,24 @@ struct Composition {
         return true
     }
 
-    mutating func addAlternatives(_ results: [String], for completed: ConversionRequest) -> Bool {
+    mutating func addAlternatives(_ results: [String], for completed: ConversionRequest, alternate: [String] = []) -> Bool {
         guard displayedRequest == completed else { return false }
         var seen = Set(ordinaryCandidates)
         let converted = completed.reading.contains(where: PunctuationPreferences.includes)
             ? results.map { Self.applyingPunctuation(completed.punctuation, to: $0, reading: completed.reading) } : results
         let newCandidates = converted.filter { seen.insert($0).inserted }
         ordinaryCandidates.append(contentsOf: newCandidates)
-        return !newCandidates.isEmpty
+        let alternateNew = alternate.filter { seen.insert($0).inserted }
+        alternateCandidates.formUnion(alternateNew)
+        ordinaryCandidates.append(contentsOf: alternateNew)
+        return !newCandidates.isEmpty || !alternateNew.isEmpty
     }
 
-    mutating func addCorrections(_ results: [String], for completed: ConversionRequest) -> Bool {
+    mutating func addCorrections(_ results: [String], for completed: ConversionRequest, limit: Int? = nil) -> Bool {
         guard displayedRequest == completed else { return false }
         var seen = Set(ordinaryCandidates)
-        let newCandidates = results.filter { seen.insert($0).inserted }
+        let unique = results.filter { seen.insert($0).inserted }
+        let newCandidates = limit.map { Array(unique.prefix(max(0, $0 - correctionCandidates.count))) } ?? unique
         correctionCandidates.formUnion(newCandidates)
         ordinaryCandidates.append(contentsOf: newCandidates)
         return !newCandidates.isEmpty
@@ -670,7 +732,7 @@ struct Composition {
     }
 }
 
-private final class ReadingLexicon {
+final class ReadingLexicon {
     static let shared = Bundle.main.url(forResource: "words", withExtension: "sqlite3", subdirectory: "ja-lexicon")
         .flatMap(ReadingLexicon.init)
 
@@ -693,21 +755,14 @@ private final class ReadingLexicon {
         let sql = "SELECT candidates FROM words WHERE reading = ?"
         guard sqlite3_prepare_v2(connection, sql, -1, &statement, nil) == SQLITE_OK else { return [] }
         defer { sqlite3_finalize(statement) }
-        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-        func lookup(_ reading: String) -> [String] {
-            defer { sqlite3_reset(statement) }
-            guard sqlite3_bind_text(statement, 1, Composition.katakana(reading), -1, transient) == SQLITE_OK,
-                  sqlite3_step(statement) == SQLITE_ROW, let text = sqlite3_column_text(statement, 0) else { return [] }
-            return String(cString: text).split(separator: "\n").map(String.init)
-        }
         let originals = [original, alternate].compactMap { $0 }
-        guard originals.allSatisfy({ lookup($0).isEmpty }) else { return [] }
+        guard originals.allSatisfy({ lookup($0, using: statement).isEmpty }) else { return [] }
         let readings = Romaji.correctedReadings(keys, excluding: originals)
         // The dictionary preserves the spelling order per reading but has no comparable frequency score.
         // Prefer readings with more dictionary spellings, breaking ties by edit order.
         func rankedWords(_ readings: [String]) -> [String] {
             let matches = readings.enumerated().compactMap { index, reading -> (index: Int, words: [String])? in
-                let words = lookup(reading)
+                let words = lookup(reading, using: statement)
                 return words.isEmpty ? nil : (index, words)
             }.sorted { lhs, rhs in
                 lhs.words.count == rhs.words.count ? lhs.index < rhs.index : lhs.words.count > rhs.words.count
@@ -723,6 +778,95 @@ private final class ReadingLexicon {
             + Array(removed.prefix(1)) + Array(inserted.dropFirst()) + Array(transposed.dropFirst(3)) + Array(removed.dropFirst())
         var seen: Set<String> = []
         return Array(ordered.filter { seen.insert($0).inserted }.prefix(5))
+    }
+
+    private func lookup(_ reading: String, using statement: OpaquePointer?) -> [String] {
+        defer { sqlite3_reset(statement) }
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        guard sqlite3_bind_text(statement, 1, Composition.katakana(reading), -1, transient) == SQLITE_OK,
+              sqlite3_step(statement) == SQLITE_ROW, let text = sqlite3_column_text(statement, 0) else { return [] }
+        return String(cString: text).split(separator: "\n").map(String.init)
+    }
+
+    func spellings(for readings: [String]) -> [String] {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(connection, "SELECT candidates FROM words WHERE reading = ?", -1, &statement, nil) == SQLITE_OK else { return [] }
+        defer { sqlite3_finalize(statement) }
+        return readings.flatMap { lookup($0, using: statement) }
+    }
+
+    func conversionAdditions(reading: String, existing: [String]) -> [String] {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(connection, "SELECT candidates FROM words WHERE reading = ?", -1, &statement, nil) == SQLITE_OK else { return [] }
+        defer { sqlite3_finalize(statement) }
+        var cache: [String: [String]] = [:]
+        func words(_ kana: String) -> [String] {
+            if let cached = cache[kana] { return cached }
+            let result = lookup(kana, using: statement)
+            cache[kana] = result
+            return result
+        }
+        var seen = Set(existing)
+        var result = words(reading).filter { seen.insert($0).inserted }
+        let limit = max(result.count, 4)
+        for surface in existing where result.count < limit {
+            let input = Array(reading)
+            let written = Array(surface)
+            let shared = zip(input.reversed(), Composition.katakana(surface).reversed()).prefix { $0 == $1 }.count
+            guard shared > 0 else { continue }
+            let suffix = String(input.suffix(shared))
+            let surfaceEnd = written.count - shared
+            let pastPatterns = ["イテ", "イデ", "イタ", "イダ", "ッテ", "ッタ", "ンデ", "ンダ", "シテ", "シタ"]
+            var alternatives: [String] = []
+            if pastPatterns.contains(where: suffix.hasPrefix) {
+                let readingEnd = input.count - shared + 1
+                let stem = String(written.prefix(surfaceEnd + 1))
+                let ending = String(written.dropFirst(surfaceEnd + 1))
+                if readingEnd >= 2, let last = stem.last {
+                    for length in stride(from: min(6, readingEnd), through: 2, by: -1) {
+                        let spellings = words(String(input[(readingEnd - length)..<readingEnd])).filter { $0.count > 1 && $0.last == last }
+                        if let matched = spellings.first(where: stem.hasSuffix) {
+                            alternatives = spellings.map { String(stem.dropLast(matched.count)) + $0 + ending }
+                            break
+                        }
+                    }
+                }
+            }
+            if alternatives.isEmpty, let negative = suffix.dropFirst().range(of: "ナイ") {
+                let offset = suffix.distance(from: suffix.startIndex, to: negative.lowerBound)
+                let ending = surfaceEnd + offset
+                for length in stride(from: min(4, offset), through: 1, by: -1) {
+                    let kana = String(Array(suffix)[(offset - length)..<offset])
+                    let spellings = words(kana)
+                    if spellings.count == 1, words(kana + "ル").contains(spellings[0] + "る") {
+                        alternatives = [String(written.prefix(ending - length)) + spellings[0] + String(written.dropFirst(ending))]
+                        break
+                    }
+                }
+            }
+            for word in alternatives where result.count < limit && seen.insert(word).inserted { result.append(word) }
+        }
+        return result
+    }
+
+    func correctionGroups(for keys: String, original: String, alternate: String?) -> [CorrectionGroup] {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(connection, "SELECT candidates FROM words WHERE reading = ?", -1, &statement, nil) == SQLITE_OK else { return [] }
+        defer { sqlite3_finalize(statement) }
+        let readings = Romaji.correctedReadings(keys, excluding: [original, alternate].compactMap { $0 })
+        let edits = [readings.transposed, readings.inserted, readings.removed].map { group in
+            group.compactMap { reading -> CorrectionGroup? in
+                let words = lookup(reading, using: statement)
+                return words.isEmpty ? nil : CorrectionGroup(reading: reading, words: words)
+            }
+        }
+        var result: [CorrectionGroup] = []
+        for index in 0..<(edits.map { $0.count }.max() ?? 0) {
+            for group in edits where group.indices.contains(index) {
+                result.append(group[index])
+            }
+        }
+        return result
     }
 
     func reading(of candidate: String, among readings: [String]) -> String? {
@@ -816,16 +960,20 @@ enum Romaji {
         var keys = Array(roman.utf8)
         var seen = Set(original)
         var readings = CorrectedReadings()
-        func correctedReading() -> String? {
-            let reading = kana(String(decoding: keys, as: UTF8.self), finalize: true)
-            guard !reading.utf8.contains(where: { (97...122).contains($0) }),
-                  seen.insert(reading).inserted else { return nil }
-            return reading
+        func correctedReadings() -> [String] {
+            let spelling = String(decoding: keys, as: UTF8.self)
+            var variants = [kana(spelling, finalize: true)]
+            if spelling.contains("nn") {
+                variants.append(kana(spelling, finalize: true, reuseSecondN: true))
+            }
+            return variants.filter { reading in
+                !reading.utf8.contains(where: { (97...122).contains($0) }) && seen.insert(reading).inserted
+            }
         }
         // One pair of neighboring keystrokes may have arrived in the opposite order.
         for index in keys.indices.dropLast() where keys[index] != keys[index + 1] {
             keys.swapAt(index, index + 1)
-            if let reading = correctedReading() { readings.transposed.append(reading) }
+            readings.transposed.append(contentsOf: correctedReadings())
             keys.swapAt(index, index + 1)
         }
         // Try one missing letter, including either end of the input.
@@ -833,14 +981,14 @@ enum Romaji {
             keys.insert(97, at: index)
             for letter in UInt8(97)...UInt8(122) {
                 keys[index] = letter
-                if let reading = correctedReading() { readings.inserted.append(reading) }
+                readings.inserted.append(contentsOf: correctedReadings())
             }
             keys.remove(at: index)
         }
         // Also try removing one accidental extra keystroke.
         for index in keys.indices {
             let removed = keys.remove(at: index)
-            if let reading = correctedReading() { readings.removed.append(reading) }
+            readings.removed.append(contentsOf: correctedReadings())
             keys.insert(removed, at: index)
         }
         return readings

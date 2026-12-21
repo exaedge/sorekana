@@ -20,22 +20,27 @@ Copyright 2026 ExaEdge. 自作のCLI・macOS実装、ビルドスクリプト、
 
 辞書の出典、ライセンス、加工内容は、生成時に添付される `NOTICE.txt` を参照。辞書を同梱・再配布する場合は、`words.sqlite3` と `NOTICE.txt` を一緒に配布する。
 
+## タイプミス判定モデル
+
+v0.3.0の公開試用版に収録する判定モデルは、SB Intuitionsの30M誤字検出モデルとトークナイザーを基にExaEdgeが知識蒸留した8.6Mモデル。教師・トークナイザーの著作権表示、MITライセンス全文、固定版と加工内容の通知を `Contents/Resources/typo-decision/` に同梱する。 [教師の固定版](https://huggingface.co/sbintuitions/ja-typo-detector-modernbert-ja-base-30m/tree/8d640720bddeb64c89dc1fa7780c3ea29fa523e8)
+
 ## 利用者が別途用意する資材
 
 | 資材 | 利用方法と上流の条件 |
 | --- | --- |
 | `llama.cpp` | `llama-completion` を別プロセスで実行する。動作確認に使った b12974 の上流ライセンスは MIT。 [b12974のLICENSE](https://raw.githubusercontent.com/ggml-org/llama.cpp/b12974/LICENSE) · [動作確認済みの配布版](https://github.com/ggml-org/llama.cpp/releases/tag/b12974) |
 | Python 3 | インストール済みのPythonと標準ライブラリを利用する。上流のライセンスはPSF License Agreementと同梱する構成要素ごとの条件。 [Pythonのライセンス](https://docs.python.org/3/license.html) |
-| macOSのシステムライブラリ・フレームワーク | OSのInputMethodKit、AppKit、Carbon、Foundation、CryptoKit、UniformTypeIdentifiers、Darwin、SQLite3を使う。SQLite本体は上流でパブリックドメイン。 [InputMethodKit](https://developer.apple.com/documentation/inputmethodkit) · [SQLiteの著作権方針](https://www.sqlite.org/copyright.html) |
-| `kanakanji-edge-33m` | 既定モデル。重みとモデル作者が追加した制御トークンは Apache-2.0。GGUF内の語彙・マージ規則は京都大学 黒橋研究室の `ku-nlp/gpt2-small-japanese-char` 由来で CC BY-SA 4.0。 [固定版モデルカード](https://huggingface.co/yuuki14202028/kanakanji-edge-33m/blob/da588df2db17e5ab69316986823806ec5f911450/README.md) · [トークナイザの上流](https://huggingface.co/ku-nlp/gpt2-small-japanese-char) |
+| macOSのシステムライブラリ・フレームワーク | OSのInputMethodKit、AppKit、Carbon、Foundation、CryptoKit、Core ML、UniformTypeIdentifiers、Darwin、SQLite3を使う。SQLite本体は上流でパブリックドメイン。 [InputMethodKit](https://developer.apple.com/documentation/inputmethodkit) · [SQLiteの著作権方針](https://www.sqlite.org/copyright.html) |
+| `kanakanji-encdec-35m` | 0.2.14以降のmacOS既定モデル。yuuki14202028のApache-2.0モデルと上流LLM-JPのApache-2.0トークナイザーをCore MLのEncoder・Decoderに変換し、INT8で重み圧縮する。アプリにLICENSEと変換内容を記したNOTICEを収録。 [固定版](https://huggingface.co/yuuki14202028/kanakanji-encdec-35m/tree/91a8f2751d3313e63143edbf1055d47b620fab87) |
+| `kanakanji-edge-33m` | CLIの既定・macOSの従来モデル。重みとモデル作者が追加した制御トークンは Apache-2.0。GGUF内の語彙・マージ規則は京都大学 黒橋研究室の `ku-nlp/gpt2-small-japanese-char` 由来で CC BY-SA 4.0。 [固定版モデルカード](https://huggingface.co/yuuki14202028/kanakanji-edge-33m/blob/da588df2db17e5ab69316986823806ec5f911450/README.md) · [トークナイザの上流](https://huggingface.co/ku-nlp/gpt2-small-japanese-char) |
 
 ソースや現行の試用ZIPからSorekanaを使う場合、モデル・推論ランタイム・Pythonを別途用意する。jinenシリーズの一部も試せる。 [配置と確認手順](docs/models.md)
 
 ## モデル・ランタイムを配布物に入れる場合
 
-macOSのインストーラで同梱する版は `macos/package-installer.sh` に固定している。Sorekanaの通知と、Python、推論ランタイム、既定モデルのライセンスはアプリの `Contents/Resources` に収録する。
+macOSのインストーラで同梱する版は `macos/package-installer.sh` に固定している。Sorekanaの通知、Core ML変換・判定モデル、従来GGUF経路のPython・推論ランタイム・モデルのライセンスはアプリの `Contents/Resources` に収録する。拡張辞書は公開試用版のインストーラに収録しない。
 
-- Astral の Python Build Standalone が提供する CPython 3.14.11（20261211）から、変換の実行に使うファイルを収録する。配布元の `python/licenses/` とPython標準ライブラリ等のライセンスファイルを保持する。 [固定版の配布元](https://github.com/astral-sh/python-build-standalone/releases/tag/20261211)
+- Astral の Python Build Standalone が提供する CPython 3.14.11（20261211）から、変換の実行に使うファイルを収録する。未使用のXML関連モジュールやテスト・デバッグ用ネイティブモジュールを省き、配布元の `python/licenses/` とPython標準ライブラリ等のライセンスファイルを保持する。 [固定版の配布元](https://github.com/astral-sh/python-build-standalone/releases/tag/20261211)
 - インストーラに同梱する `kanakanji-edge-33m-Q8_0.gguf` は yuuki14202028 の固定版をバイト単位で保持する。語彙・マージ規則の上流は京都大学 黒橋研究室（ku-nlp）で、モデル作者が制御トークン3個を追加している。 [固定版モデルカード](https://huggingface.co/yuuki14202028/kanakanji-edge-33m/resolve/da588df2db17e5ab69316986823806ec5f911450/README.md) · [語彙・マージ規則の上流](https://huggingface.co/ku-nlp/gpt2-small-japanese-char) · [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)
 
 - `kanakanji-edge-33m` のGGUFには、重みの配布元とApache-2.0本文、同梱の語彙・マージ規則にはku-nlpへの帰属とCC BY-SA 4.0の表示を添付する。改変版を配布するときは変更を明示し、該当する上流の通知を保持する。語彙・マージ規則の翻案を配布する場合は継承条件も確認する。 [固定版LICENSE](https://huggingface.co/yuuki14202028/kanakanji-edge-33m/blob/da588df2db17e5ab69316986823806ec5f911450/LICENSE) · [Apache-2.0 第4条](https://www.apache.org/licenses/LICENSE-2.0#redistribution) · [CC BY-SA 4.0 第3条](https://creativecommons.org/licenses/by-sa/4.0/legalcode#s3)

@@ -133,7 +133,7 @@ def main():
     tests = Path(__file__).resolve().parent
     macos = tests.parent / "macos"
     source = macos / "CandidateHistory.swift"
-    sources = [source, macos / "Composition.swift", macos / "Conversion.swift"]
+    sources = [source, macos / "Composition.swift", macos / "Conversion.swift", macos / "NativeConversion.swift", macos / "TypoDecision.swift"]
     print(json.dumps({"environment": {"macos": platform.mac_ver()[0], "arch": platform.machine(),
                                       "samples": args.samples, "observed": args.observed, "swiftc": subprocess.check_output(
                                           ["xcrun", "swiftc", "--version"], text=True).strip(),

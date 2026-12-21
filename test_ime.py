@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from ime import ConversionSession, EngineRegistry, JapaneseEngine, Model, dictionary_candidates
+from ime import CONTEXT, INPUT, OUTPUT, ConversionSession, EngineRegistry, JapaneseEngine, Model, dictionary_candidates, make_prompt
 
 
 class StubEngine:
@@ -83,6 +83,33 @@ class CandidateConcurrencyTest(unittest.TestCase):
                 engine = JapaneseEngine(model, Path("unused-runner"), Path(model.filename), mode)
                 self.assertEqual(engine.convert("きかん", ""), prefix + alternatives + ("機関",))
                 executor.assert_called_once_with(max_workers=2)
+
+
+class MultilineContextTest(unittest.TestCase):
+    def test_prompt_keeps_previous_lines_and_normalizes_boundaries(self) -> None:
+        model = Model("unused.gguf")
+        for separator in ("\n", "\r\n", "\r", "\u2028", "\u2029"):
+            with self.subTest(separator=separator):
+                self.assertEqual(make_prompt(model, "うつる", "前の行" + separator + "画面に"),
+                                 f"{CONTEXT}前の行 画面に{INPUT}ウツル{OUTPUT}")
+        self.assertEqual(make_prompt(model, "うつる", "前の行\n\n"),
+                         f"{CONTEXT}前の行  {INPUT}ウツル{OUTPUT}")
+        self.assertEqual(make_prompt(model, "うつる", "字" * 64 + "\n画面に"),
+                         f"{CONTEXT}{'字' * 60} 画面に{INPUT}ウツル{OUTPUT}")
+        self.assertEqual(make_prompt(model, "うつる", "病院に転院した。\n画面に"),
+                         f"{CONTEXT}画面に{INPUT}ウツル{OUTPUT}")
+        self.assertEqual(make_prompt(model, "うつる", "病院に転院した｡\n画面に"),
+                         f"{CONTEXT}画面に{INPUT}ウツル{OUTPUT}")
+        self.assertEqual(make_prompt(model, "うつる", "前の話を終えた。\n\n"),
+                         f"{CONTEXT}前の話を終えた。  {INPUT}ウツル{OUTPUT}")
+        self.assertEqual(make_prompt(model, "うつる", "画像を確認した。\n絵が"),
+                         f"{CONTEXT}画像を確認した。 絵が{INPUT}ウツル{OUTPUT}")
+
+    def test_reading_and_non_newline_controls_remain_invalid(self) -> None:
+        model = Model("unused.gguf")
+        for reading, context in (("う\nつる", "前"), ("うつる", "前\x00"), ("うつる", "前\uee00")):
+            with self.subTest(reading=reading, context=context), self.assertRaises(ValueError):
+                make_prompt(model, reading, context)
 
 
 class ConversionSessionTest(unittest.TestCase):

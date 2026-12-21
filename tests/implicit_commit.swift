@@ -3,6 +3,7 @@ final class Probe: NSObject, IMKTextInput {
     var marked = NSRange(location: NSNotFound, length: 0)
     var selection: NSRange
     var learned: [CandidateSelection] = []
+    var availableFrom = 0
     var document: String { storage as String }
     var markedText: String? { marked.location == NSNotFound ? nil : storage.substring(with: marked) }
 
@@ -49,14 +50,18 @@ final class Probe: NSObject, IMKTextInput {
     func uniqueClientIdentifierString() -> String? { "synthetic" }
     func string(from range: NSRange, actualRange: NSRangePointer?) -> String? {
         guard range.location != NSNotFound, NSMaxRange(range) <= length() else { return nil }
-        actualRange?.pointee = range
-        return storage.substring(with: range)
+        let start = max(range.location, availableFrom)
+        guard start <= NSMaxRange(range) else { return nil }
+        let actual = NSRange(location: start, length: NSMaxRange(range) - start)
+        actualRange?.pointee = actual
+        return storage.substring(with: actual)
     }
     func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect { NSRect(x: 215, y: 410, width: 1, height: 18) }
 }
 
 extension LocalIMEController {
     var isConverting: Bool { composition.request != nil }
+    var conversionContext: String? { composition.request?.context }
 
     func finishSyntheticConversion(_ candidates: [String] = ["何の人"]) {
         if let request = composition.request {
@@ -111,6 +116,28 @@ private func startSplit(_ controller: LocalIMEController, _ client: Probe) {
 }
 
 setbuf(stdout, nil)
+
+for (fixture, expected) in [("前の行\n", "前の行\n"), ("前の行\n本文", "前の行\n本文"),
+                            ("前の行\r\n\n本文", "前の行\n\n本文"),
+                            ("前の行\u{2028}\u{E001}本文", "前の行\n本文"),
+                            (String(repeating: "字", count: 80) + "\n短い", String(repeating: "字", count: 61) + "\n短い")] {
+    let (controller, client) = field()
+    client.insertText(fixture, replacementRange: NSRange(location: 0, length: 0))
+    start(controller, client)
+    check(controller.conversionContext == expected, "multiline context is acquired and limited", client)
+    controller.finishSyntheticConversion(["何の人", "何のひと"])
+    send(controller, client, kVK_DownArrow, "\u{F701}")
+    send(controller, client, kVK_Return, "\r")
+    check(client.learned.last?.context == expected, "learned context matches the conversion request", client)
+}
+
+do {
+    let (controller, client) = field()
+    client.insertText("前の行\n本文", replacementRange: NSRange(location: 0, length: 0))
+    client.availableFrom = "前の行\n".utf16.count
+    start(controller, client)
+    check(controller.conversionContext == "本文", "client exposes only part of the context", client)
+}
 
 do {
     let (controller, client) = field()

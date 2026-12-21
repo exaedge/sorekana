@@ -104,6 +104,9 @@ def verify(program, env, db):
         db.execute("DELETE FROM choices WHERE reading='はやい'")
     assert db.execute("SELECT COUNT(*) FROM choice_contexts8 WHERE reading='はやい'").fetchone()[0] == 0
     assert short("はかる") == (3, 0, None, None)
+    run("ranking")
+    for table in ("choices", "choice_contexts8"):
+        assert db.execute(f"SELECT COUNT(*) FROM {table} WHERE reading='こうせい'").fetchone()[0] == 0
     assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
 
 
@@ -124,7 +127,7 @@ def main():
         assert original.count(notification) == 1
         source.write_text(original.replace(notification, notification + ".test." + str(uuid.uuid4())))
         subprocess.run(["xcrun", "swiftc", "-O", "-warnings-as-errors", "-module-cache-path", build / "module-cache",
-                        source, macos / "Composition.swift", macos / "Conversion.swift",
+                        source, macos / "Composition.swift", macos / "Conversion.swift", macos / "NativeConversion.swift", macos / "TypoDecision.swift",
                         tests / "learning_observations.swift", "-o", program], check=True)
         with sqlite3.connect(assets / "learning" / "candidates.sqlite3") as db:
             with db:

@@ -12,17 +12,21 @@ struct LocalConversion {
     static let alternativesQueue = DispatchQueue(label: "Local-IME.alternatives", qos: .utility)
     // Accessed only on primaryQueue.
     private static var worker: Worker?
-    static let defaultModel = "kanakanji-edge-33m"
+    static let defaultModel = NativeConversion.modelID
+    private static var nativePrimary: NativeConversion?
+    private static var nativeAlternatives: NativeConversion?
     private static let modelFiles = [
-        (id: defaultModel, filename: "kanakanji-edge-33m-Q8_0.gguf"),
+        (id: "kanakanji-edge-33m", filename: "kanakanji-edge-33m-Q8_0.gguf"),
         (id: "jinen-v2-small", filename: "jinen-v2-small-Q5_K_M.gguf"),
         (id: "jinen-v2-xsmall", filename: "jinen-v2-xsmall-Q5_K_M.gguf"),
     ]
-    static let models = modelFiles.map(\.id)
+    static let models = [defaultModel] + modelFiles.map(\.id)
 
     struct PrimaryResult {
         let text: String
-        fileprivate let resources: Resources
+        fileprivate let resources: Resources?
+        fileprivate let native: NativeConversion.Prepared?
+        fileprivate var alternateNative: NativeConversion.Prepared? = nil
     }
 
     fileprivate struct Resources: Equatable {
@@ -85,19 +89,34 @@ struct LocalConversion {
 
     static func preparePrimary() {
         dispatchPrecondition(condition: .onQueue(primaryQueue))
-        _ = try? activeWorker()
+        if (try? selectedModel()) == defaultModel {
+            _ = try? nativeEngine(alternatives: false)
+            worker = nil
+        } else {
+            nativePrimary = nil
+            _ = try? activeWorker()
+        }
     }
 
     static func primary(for request: ConversionRequest) throws -> (primary: PrimaryResult, alternate: String?) {
-        let primary = try Self.primary(for: request.modelReading, context: request.context)
+        var primary = try Self.primary(for: request.modelReading, context: request.context)
         guard let reading = request.alternateModelReading,
               let alternate = try? Self.primary(for: reading, context: request.context),
               alternate.resources == primary.resources else { return (primary, nil) }
+        primary.alternateNative = alternate.native
         return (primary, alternate.text)
     }
 
     static func primary(for reading: String, context: String = "") throws -> PrimaryResult {
         dispatchPrecondition(condition: .onQueue(primaryQueue))
+        if try selectedModel() == defaultModel {
+            worker = nil
+            let engine = try nativeEngine(alternatives: false)
+            let prepared = try engine.prepare(reading: reading, context: context)
+            guard let first = try engine.candidates(prepared, width: 1).first else { throw ConversionError.invalidCandidate }
+            return PrimaryResult(text: first, resources: nil, native: prepared)
+        }
+        nativePrimary = nil
         let payload = try inputPayload(reading, context: context)
         let worker: Worker
         let result: String
@@ -111,7 +130,20 @@ struct LocalConversion {
         guard !result.isEmpty, !result.contains(where: \.isNewline) else {
             throw ConversionError.invalidCandidate
         }
-        return PrimaryResult(text: result, resources: worker.resources)
+        return PrimaryResult(text: result, resources: worker.resources, native: nil)
+    }
+
+    private static func nativeEngine(alternatives: Bool) throws -> NativeConversion {
+        if alternatives, let nativeAlternatives { return nativeAlternatives }
+        if !alternatives, let nativePrimary { return nativePrimary }
+        guard let directory = NativeConversion.bundledDirectory else { throw ConversionError.unavailable }
+        let engine = try NativeConversion(directory: directory, alternativesOnly: alternatives)
+        if alternatives { nativeAlternatives = engine } else { nativePrimary = engine }
+        return engine
+    }
+
+    private static func selectedModel() throws -> String {
+        try settingsSnapshot()["Model"] ?? defaultModel
     }
 
     private static func activeWorker() throws -> Worker {
@@ -125,6 +157,15 @@ struct LocalConversion {
 
     // User input travels through anonymous pipes. The process's diagnostics are discarded.
     static func alternatives(for reading: String, context: String = "", after primary: PrimaryResult) throws -> [String] {
+        if let prepared = primary.native {
+            let engine = try nativeEngine(alternatives: true)
+            let generated = try engine.candidates(prepared, width: 10)
+            var seen = Set<String>()
+            let words = ([primary.text] + generated).filter { seen.insert($0).inserted }
+            return words + NativeConversion.dictionaryAdditions(reading: prepared.reading, existing: words)
+        }
+        nativeAlternatives = nil
+        guard let resources = primary.resources else { throw ConversionError.unavailable }
         let payload = try inputPayload(reading, context: context)
         let input = Pipe()
         let output = Pipe()
@@ -132,7 +173,7 @@ struct LocalConversion {
         try input.fileHandleForWriting.close()
         defer { try? input.fileHandleForReading.close() }
 
-        let process = primary.resources.process(mode: "alternatives")
+        let process = resources.process(mode: "alternatives")
         process.standardInput = input.fileHandleForReading
         process.standardOutput = output
         try process.run()
@@ -147,6 +188,13 @@ struct LocalConversion {
             throw ConversionError.invalidCandidate
         }
         return candidates
+    }
+
+    static func alternateAlternatives(after primary: PrimaryResult) throws -> [String] {
+        guard let prepared = primary.alternateNative else { return [] }
+        let engine = try nativeEngine(alternatives: true)
+        let words = try engine.candidates(prepared, width: 10)
+        return words + NativeConversion.dictionaryAdditions(reading: prepared.reading, existing: words)
     }
 
     private struct RequestPayload: Encodable {
@@ -220,9 +268,17 @@ struct LocalConversion {
         let assets = try assetDirectory()
         var settings = try readSettings(from: assets)
         if let model = changes["Model"], model != (settings["Model"] ?? defaultModel) {
-            let weights = try weightsForModel(model)
-            guard FileManager.default.isReadableFile(atPath: modelURL(weights, in: assets).path) else {
-                throw ConversionError.unavailable
+            if model == defaultModel {
+                guard let directory = NativeConversion.bundledDirectory,
+                      FileManager.default.isReadableFile(atPath: directory.appendingPathComponent("encoder-int8.mlmodelc").path),
+                      FileManager.default.isReadableFile(atPath: directory.appendingPathComponent("decoder-int8.mlmodelc").path) else {
+                    throw ConversionError.unavailable
+                }
+            } else {
+                let weights = try weightsForModel(model)
+                guard FileManager.default.isReadableFile(atPath: modelURL(weights, in: assets).path) else {
+                    throw ConversionError.unavailable
+                }
             }
         }
         settings.merge(changes) { _, updated in updated }

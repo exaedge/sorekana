@@ -1,4 +1,5 @@
 "common.close" = "閉じる";
+"common.cancel" = "キャンセル";
 "common.delete" = "削除";
 "common.reading" = "読み";
 "common.save" = "保存";
@@ -43,7 +44,21 @@
 
 "reports.title" = "変換報告の下書き";
 "reports.save_draft" = "下書きを保存";
-"reports.export_completed" = "入力済みをまとめて書き出す…";
+"reports.export_completed" = "書き出し…";
+"reports.delete_selected" = "選択を削除";
+"reports.delete_exported" = "書き出し済みを削除…";
+"reports.report" = "報告";
+"reports.state" = "状態";
+"reports.state_draft" = "未入力";
+"reports.state_ready" = "入力済み";
+"reports.state_exported" = "書き出し済み";
+"reports.summary" = "%ld / %ld件　書き出し済み %ld件";
+"reports.save_first" = "編集内容を保存してから操作してください。";
+"reports.confirm_delete_exported" = "書き出し済みの%ld件を削除しますか？";
+"reports.confirm_delete_exported_detail" = "書き出したファイルを確認してから削除してください。";
+"reports.deleted_count" = "%ld件を削除しました。";
+"reports.delete_partial" = "%ld件を削除しました。%ld件は削除されませんでした。";
+"reports.exported_mark_failed" = "%ld件を書き出しました。%ld件は書き出し済みとして記録できませんでした。";
 "reports.expected" = "希望する表記";
 "reports.context" = "文脈（任意）";
 "reports.context_placeholder" = "自分で入力した文脈だけを含めます";
@@ -63,6 +78,7 @@
 "candidates.character_forms" = "文字種";
 "candidates.character_forms_shortcut" = "文字種（→）";
 "candidates.report_saved" = "変換報告の下書きに保存済み";
+"candidates.report_limit" = "下書きが上限に達しました。設定で整理してください。";
 "candidates.report_missing" = "候補が見つからない場合は報告…";
 "candidates.segment" = "対象 %1$ld/%2$ld  %3$@";
 "width.full" = "全角";

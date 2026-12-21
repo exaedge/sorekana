@@ -66,14 +66,14 @@ b266784179d9528b05762fa2b1721fddd9d928eddca3c4a8e6b10b6ead57dbdc  llama-b12974-b
 
 ## タイプミス判定（0.2.13以降） / Typo decisions (0.2.13 and later)
 
-v0.3.0の試用インストーラには8.6MのCore ML判定モデルを同梱する。補正候補の生成に必要な拡張辞書はソースビルド時に別途用意する。重みと辞書データはGit管理外に置く。以下のローカル資材が揃っている場合、`macos/package.sh` がアプリに収録する。 / The v0.3.0 preview installer includes the 8.6M Core ML decision model. The optional dictionary required for typo correction candidate generation is added at source build time. Model weights and dictionary data are kept outside Git. The build script embeds these local assets when available.
+v0.3.0の試用インストーラには8.6MのCore ML判定モデルと補正候補の生成に必要な拡張辞書を同梱する。ソースビルドでは `python3 tools/build_ja_lexicon.py` で辞書を生成する。重みと辞書データはGit管理外に置く。以下のローカル資材が揃っている場合、`macos/package.sh` がアプリに収録する。 / The v0.3.0 preview installer includes the 8.6M Core ML decision model and the extended dictionary required for candidate generation. For source builds, generate the dictionary with `python3 tools/build_ja_lexicon.py`. Model weights and dictionary data are kept outside Git. The build script embeds these local assets when available.
 
 - `.local/models/typo-decision-student-20261220/` — `student.mlpackage`, `tokenizer.bin`, `LICENSE`, `NOTICE.txt`
 - `.local/dictionaries/ja-lexicon/` — `words.sqlite3`, `NOTICE.txt`
 
 公開試用版の判定モデルはコンパイル済みで、モデル重みはソースリポジトリに含まれない。公開pkgを `pkgutil --expand-full` で展開し、ソースからビルドしたアプリの `Contents/Resources/` に配布物の `typo-decision/` ディレクトリをコピーして、アドホック署名をやり直せば、同じ判定資材を利用できる。 / The preview contains a compiled decision model. Model weights are outside the source repository. To reuse the same decision assets in a source build, expand the release package with `pkgutil --expand-full`, copy its entire `typo-decision/` directory into the built app’s `Contents/Resources/`, then reapply the ad hoc code signature.
 
-拡張辞書を用いると、判定モデルがない場合も補正候補の生成を利用できる。`SOREKANA_INCLUDE_DECISION=0` を指定したビルドでは判定モデルを同梱しない。 / With the optional dictionary, correction candidate generation remains available without the decision model. Set `SOREKANA_INCLUDE_DECISION=0` to omit the model from a source build.
+拡張辞書を用いると、判定モデルがない場合も補正候補の生成を利用できる。辞書のライセンス全文と加工内容は同梱の `ja-lexicon/NOTICE.txt` を参照。`SOREKANA_INCLUDE_DECISION=0` を指定したビルドでは判定モデルを同梱しない。 / The dictionary supports correction candidate generation even without the decision model. See the bundled `ja-lexicon/NOTICE.txt` for its full license terms and modifications. Set `SOREKANA_INCLUDE_DECISION=0` to omit the model from a source build.
 
 ## CLIで試す
 

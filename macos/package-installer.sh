@@ -7,6 +7,11 @@ test "$(/usr/bin/uname -m)" = arm64 || {
     printf '%s\n' 'Build the Sorekana installer on an Apple Silicon Mac.' >&2
     exit 1
 }
+lexicon="$project/.local/dictionaries/ja-lexicon"
+if [ ! -f "$lexicon/words.sqlite3" ] || [ ! -f "$lexicon/NOTICE.txt" ]; then
+    printf '%s\n' 'Prepare the release dictionary with python3 tools/build_ja_lexicon.py before building the installer.' >&2
+    exit 1
+fi
 mkdir -p "$package_root"
 build="$(mktemp -d "$package_root/sorekana-installer.XXXXXX")"
 trap 'rm -rf -- "$build"' EXIT
@@ -74,7 +79,7 @@ python_stdlib='python/install/lib/python3.14'
     --exclude="$python_stdlib/lib-dynload/xxsubtype.*" \
     --exclude="$python_stdlib/lib-dynload/_remote_debugging.*" \
     python/install/bin/python3 python/install/bin/python3.14 "$python_stdlib" python/licenses
-app_source="$(SOREKANA_INCLUDE_LEXICON=0 SOREKANA_PACKAGE_ZIP=0 sh "$project/macos/package.sh")"
+app_source="$(SOREKANA_INCLUDE_LEXICON=1 SOREKANA_PACKAGE_ZIP=0 sh "$project/macos/package.sh")"
 app="$build/payload/Sorekana.app"
 /usr/bin/ditto --norsrc --noextattr --noacl "$app_source" "$app"
 info="$app/Contents/Info.plist"

@@ -2,7 +2,7 @@
 
 [日本語 README](README.md)
 
-Sorekana is a Japanese input method (IME) for Apple Silicon Macs, developed by ExaEdge. Its on-device AI uses context for kana-to-kanji conversion and can help correct romaji typing mistakes when used with an optional dictionary. Version 0.3.0 defaults to a conversion model optimized for Core ML. The open-source developer preview includes source code, a CLI, and build instructions.
+Sorekana is a Japanese input method (IME) for Apple Silicon Macs, developed by ExaEdge. Its on-device AI uses context for kana-to-kanji conversion and can help correct romaji typing mistakes. Version 0.3.0 defaults to a conversion model optimized for Core ML. The open-source developer preview includes source code, a CLI, and build instructions.
 
 [Try it on your Mac](#install-from-a-package) · [CLI and source builds](#for-developers) · [Roadmap (Japanese)](ROADMAP.md)
 
@@ -26,7 +26,7 @@ If double-clicking does not open it, go to System Settings → Privacy & Securit
 - A 35M-parameter kana-to-kanji conversion model optimized for Core ML performs context-aware conversion on-device.
 - Press Space to see the first conversion, then press it again to open the candidate list. The regular view shows up to nine candidates in one column. Use Show More to expand to two columns. Number keys select candidates, and Shift+Up or Shift+Down moves between groups. Individual candidates are highlighted in both views.
 - Choose “Character Forms (→)” in the candidate list for alternatives including hiragana, katakana, and half-width or full-width Latin letters. Use Shift+Left or Shift+Right during conversion to adjust the conversion range.
-- Source builds with the optional dictionary can generate homophones and correction candidates for romaji typing mistakes. When the decision model is available, on-device AI compares the corrections with the original conversion and promotes candidates that meet its thresholds.
+- The bundled dictionary adds homophones and generates correction candidates for romaji typing mistakes. On-device AI compares the corrections with the original conversion and promotes candidates that meet its thresholds.
 - Sorekana can use context across line breaks when appropriate. Candidate learning prioritizes matches in the preceding eight characters and can fall back to a unique match in the last three characters of the same line. Learning also covers confirmed segments and selected candidates committed when you start typing the next characters. Learning history stays on your Mac, and you can delete individual entries from “Learning History…”.
 - If you enable missing-candidate prompts, cancel the same conversion with Esc twice in quick succession at the same position and in the same context within a field. The third conversion opens the candidate list with a report button. Reports are saved as local drafts that you can edit, export as JSONL, and delete in bulk after export.
 
@@ -48,7 +48,7 @@ The macOS input source in v0.3.0 uses Core ML directly from Swift. It generates,
 
 - Kana-to-kanji conversion defaults to yuuki14202028’s `kanakanji-encdec-35m`, optimized for Core ML by ExaEdge (35M, INT8 weights and FP16 computation, CPU). The encoder processes the reading, and the decoder generates conversions using context. The first candidate appears early, followed by additional candidates from beam search with width 10.
 - Swift correction rules generate alternative readings and typo correction candidates. When the decision model assets are available, the 8.6M distilled decision model (Core ML FP32, CPU) compares the original conversion with corrections and promotes candidates that meet its thresholds.
-- The optional extended dictionary adds homophones and other candidates. When candidate learning is enabled, confirmed candidates, readings and keyed context hashes (HMAC) are stored in on-device SQLite and used to adjust ranking.
+- The bundled extended dictionary adds homophones and other candidates. When candidate learning is enabled, confirmed candidates, readings and keyed context hashes (HMAC) are stored in on-device SQLite and used to adjust ranking.
 - Legacy GGUF models remain selectable in Settings. The existing Python and `llama.cpp` path is also available for the CLI. [Models and requirements](docs/models.md)
 
 [Manually add the input source](#add-sorekana-as-an-input-source)
@@ -61,7 +61,7 @@ Once the signed and notarized `.pkg` is available, replace the example path with
 /usr/sbin/installer -pkg "/path/to/Sorekana-macos-arm64.pkg" -target CurrentUserHomeDirectory
 ```
 
-Run `sh macos/package-installer.sh` to build a test installer from source. The output is a prototype for verification before distribution signing and notarization.
+To build a test installer from source, [prepare the models](docs/models.md#core-ml), generate the dictionary with `python3 tools/build_ja_lexicon.py`, then run `sh macos/package-installer.sh`. The output is a prototype for verification before distribution signing and notarization.
 
 ### Build and test with sample input
 
@@ -121,9 +121,9 @@ python3 tests/run_ja_conversion_cases.py --model kanakanji-edge-33m --output .lo
 
 ## About v0.3.0
 
-This release moves the default conversion model to Core ML and updates AI-assisted romaji typo correction with the optional dictionary, cross-line context and candidate learning, and missing-candidate report management.
+This release moves the default conversion model to Core ML and updates AI-assisted romaji typo correction with the bundled dictionary, cross-line context and candidate learning, and missing-candidate report management.
 
-The public preview includes the Core ML conversion and decision models, the legacy GGUF model and its runtime. The optional dictionary can be added when building from source. Existing installations with a legacy model selected can switch to the 35M model in Settings.
+The public preview includes the Core ML conversion and decision models, extended dictionary, legacy GGUF model and its runtime. Existing installations with a legacy model selected can switch to the 35M model in Settings.
 
 Tested on macOS 27.3 on an Apple Silicon Mac. The input source build targets macOS 15.0. Testing on macOS 15 and a fresh installation on another Mac are pending. See the [v0.3.0 release](https://github.com/exaedge/sorekana/releases/tag/v0.3.0) for package details. [Requirements](docs/models.md#requirements)
 

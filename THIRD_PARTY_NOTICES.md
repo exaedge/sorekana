@@ -18,7 +18,7 @@ Copyright 2026 ExaEdge. 自作のCLI・macOS実装、ビルドスクリプト、
 
 ## 拡張候補用の辞書データ
 
-辞書の出典、ライセンス、加工内容は、生成時に添付される `NOTICE.txt` を参照。辞書を同梱・再配布する場合は、`words.sqlite3` と `NOTICE.txt` を一緒に配布する。
+公開用pkgに同梱する拡張辞書は、Mozcの公開辞書を読みの正規化・重複除去・候補の索引化によって加工したSQLiteデータ。上流のBSD-3-Clause、IPAdic（NAIST・ICOT）および沖縄辞書の著作権・配布条件・免責を、`ja-lexicon/NOTICE.txt` に全文収録する。`words.sqlite3` と `NOTICE.txt` は一緒に配布する。 [辞書の固定版と条件](https://github.com/google/mozc/blob/2b9916deb8204f121a91e6ddad7bf88f0567d706/src/data/dictionary_oss/README.txt) · [上流LICENSE](https://github.com/google/mozc/blob/2b9916deb8204f121a91e6ddad7bf88f0567d706/LICENSE)
 
 ## タイプミス判定モデル
 
@@ -38,7 +38,7 @@ v0.3.0の公開試用版に収録する判定モデルは、SB Intuitionsの30M�
 
 ## モデル・ランタイムを配布物に入れる場合
 
-macOSのインストーラで同梱する版は `macos/package-installer.sh` に固定している。Sorekanaの通知、Core ML変換・判定モデル、従来GGUF経路のPython・推論ランタイム・モデルのライセンスはアプリの `Contents/Resources` に収録する。拡張辞書は公開試用版のインストーラに収録しない。
+macOSのインストーラで同梱する版は `macos/package-installer.sh` に固定している。Sorekanaの通知、Core ML変換・判定モデル、従来GGUF経路のPython・推論ランタイム・モデルのライセンスはアプリの `Contents/Resources` に収録する。拡張辞書と上流の通知も `Contents/Resources/ja-lexicon/` に収録する。
 
 - Astral の Python Build Standalone が提供する CPython 3.14.11（20261211）から、変換の実行に使うファイルを収録する。未使用のXML関連モジュールやテスト・デバッグ用ネイティブモジュールを省き、配布元の `python/licenses/` とPython標準ライブラリ等のライセンスファイルを保持する。 [固定版の配布元](https://github.com/astral-sh/python-build-standalone/releases/tag/20261211)
 - インストーラに同梱する `kanakanji-edge-33m-Q8_0.gguf` は yuuki14202028 の固定版をバイト単位で保持する。語彙・マージ規則の上流は京都大学 黒橋研究室（ku-nlp）で、モデル作者が制御トークン3個を追加している。 [固定版モデルカード](https://huggingface.co/yuuki14202028/kanakanji-edge-33m/resolve/da588df2db17e5ab69316986823806ec5f911450/README.md) · [語彙・マージ規則の上流](https://huggingface.co/ku-nlp/gpt2-small-japanese-char) · [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)

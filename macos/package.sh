@@ -23,6 +23,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$source_dir/Info.plist" "$app/Contents/Info.plist"
 cp "$project/ime.py" "$project/LICENSE" "$project/THIRD_PARTY_NOTICES.md" "$app/Contents/Resources/"
 cp "$source_dir/Resources/ExaEdgeLogo.svg" "$app/Contents/Resources/ExaEdgeLogo.svg"
+cp "$source_dir/Resources/AgentDictionarySchema.json" "$source_dir/Resources/AgentDictionaryExample.json" "$app/Contents/Resources/"
 for locale in en ja; do
     mkdir "$app/Contents/Resources/$locale.lproj"
     for table in InfoPlist Localizable; do
@@ -89,6 +90,7 @@ xcrun --sdk macosx swiftc -O -warnings-as-errors -sdk "$sdk" -target "arm64-appl
     -module-cache-path "$package_root/.swift-module-cache" \
     "$source_dir/Composition.swift" "$source_dir/Conversion.swift" "$source_dir/NativeConversion.swift" "$source_dir/CandidateHistory.swift" "$source_dir/TypoDecision.swift" "$source_dir/CandidatePanel.swift" \
     "$source_dir/CandidateReports.swift" "$source_dir/CandidateReportWindow.swift" \
+    "$source_dir/AgentDictionary.swift" "$source_dir/AgentDictionaryCommands.swift" "$source_dir/AgentDictionaryWindow.swift" \
     "$source_dir/InterfaceLanguage.swift" "$source_dir/SettingsWindow.swift" "$source_dir/main.swift" \
     -o "$app/Contents/MacOS/$executable"
 /usr/bin/codesign --sign - --timestamp=none "$app"

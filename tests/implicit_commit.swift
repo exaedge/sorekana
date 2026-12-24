@@ -4,6 +4,7 @@ final class Probe: NSObject, IMKTextInput {
     var selection: NSRange
     var learned: [CandidateSelection] = []
     var availableFrom = 0
+    var clientID: String? = "synthetic"
     var document: String { storage as String }
     var markedText: String? { marked.location == NSNotFound ? nil : storage.substring(with: marked) }
 
@@ -47,7 +48,7 @@ final class Probe: NSObject, IMKTextInput {
     func bundleIdentifier() -> String? { "com.exaedge.local-ime.test" }
     func windowLevel() -> CGWindowLevel { 0 }
     func supportsProperty(_ property: TSMDocumentPropertyTag) -> Bool { false }
-    func uniqueClientIdentifierString() -> String? { "synthetic" }
+    func uniqueClientIdentifierString() -> String? { clientID }
     func string(from range: NSRange, actualRange: NSRangePointer?) -> String? {
         guard range.location != NSNotFound, NSMaxRange(range) <= length() else { return nil }
         let start = max(range.location, availableFrom)
@@ -62,11 +63,18 @@ final class Probe: NSObject, IMKTextInput {
 extension LocalIMEController {
     var isConverting: Bool { composition.request != nil }
     var conversionContext: String? { composition.request?.context }
+    var displayedContext: String? { composition.displayedRequest?.context }
 
     func finishSyntheticConversion(_ candidates: [String] = ["何の人"]) {
         if let request = composition.request {
             primaryFinished(request, candidate: candidates.first, ranked: candidates, alternate: nil)
         }
+    }
+    func addSyntheticCorrection(_ candidate: String) {
+        if let request = composition.displayedRequest { _ = composition.addCorrections([candidate], for: request) }
+    }
+    func selectSyntheticCandidate(_ text: String) {
+        precondition(composition.selectCandidate(text))
     }
     var hasCandidate: Bool { composition.candidate != nil }
 }
@@ -80,11 +88,11 @@ private func check(_ condition: @autoclosure () -> Bool, _ name: String, _ clien
 }
 
 private func send(_ controller: LocalIMEController, _ client: Probe, _ code: Int, _ text: String,
-                  modifiers: NSEvent.ModifierFlags = []) {
+                  modifiers: NSEvent.ModifierFlags = [], handled: Bool = true) {
     let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
                                 windowNumber: 0, context: nil, characters: text,
                                 charactersIgnoringModifiers: text, isARepeat: false, keyCode: UInt16(code))!
-    precondition(controller.handle(event, client: client))
+    precondition(controller.handle(event, client: client) == handled)
 }
 
 private func type(_ text: String, in controller: LocalIMEController, _ client: Probe) {
@@ -289,6 +297,202 @@ do {
     check(client.markedText == "「何の人」", "symbols entered before conversion stay with reading", client)
     send(controller, client, kVK_ANSI_Keypad1, "１")
     check(client.markedText == nil && client.document == "「何の人」", "fullwidth candidate number, explicit commit", client)
+}
+
+private func convertHomophone(_ controller: LocalIMEController, _ client: Probe, keys: String = "daichou",
+                              candidates: [String] = ["大腸"]) {
+    controller.probe = client
+    type(keys, in: controller, client)
+    send(controller, client, kVK_Space, " ")
+    controller.finishSyntheticConversion(candidates)
+}
+
+private func chooseLedger(_ controller: LocalIMEController, _ client: Probe) {
+    convertHomophone(controller, client, candidates: ["大腸", "台帳"])
+    send(controller, client, kVK_DownArrow, "\u{F701}")
+    send(controller, client, kVK_Return, "\r")
+}
+
+try LocalConversion.saveSettings(["CandidateLearning": "enabled"])
+
+do {
+    let (controller, client) = field()
+    chooseLedger(controller, client)
+    convertHomophone(controller, client)
+    check(client.markedText == "台帳", "one explicit selection promotes the next same-field and same-reading candidate", client)
+    send(controller, client, kVK_Return, "\r")
+    check(client.learned.map(\.candidate.text) == ["台帳"], "accepting the temporary default does not create a second confirmation", client)
+    convertHomophone(controller, client)
+    check(client.markedText == "大腸", "the temporary preference is consumed once", client)
+}
+
+do {
+    let (controller, client) = field()
+    chooseLedger(controller, client)
+    convertHomophone(controller, client, keys: "daichoukennsa", candidates: ["大腸検査"])
+    check(client.markedText == "大腸検査", "a reading with the same prefix is excluded", client)
+    send(controller, client, kVK_Return, "\r")
+    client.insertText("", replacementRange: NSRange(location: 0, length: client.length()))
+    convertHomophone(controller, client)
+    check(client.markedText == "台帳", "a different reading does not consume the preference", client)
+}
+
+do {
+    let (controller, client) = field()
+    chooseLedger(controller, client)
+    let otherField = Probe()
+    convertHomophone(controller, otherField)
+    check(otherField.markedText == "大腸", "another client object with the same ID does not inherit the preference", otherField)
+    send(controller, otherField, kVK_Return, "\r")
+    convertHomophone(controller, client)
+    check(client.markedText == "大腸", "returning to the first field does not restore the preference", client)
+}
+
+do {
+    let (controller, client) = field()
+    chooseLedger(controller, client)
+    client.clientID = "other-field"
+    convertHomophone(controller, client)
+    check(client.markedText == "大腸", "a changed client ID expires the preference even when the object is reused", client)
+}
+
+do {
+    let (controller, client) = field()
+    chooseLedger(controller, client)
+    controller.commitComposition(client)
+    convertHomophone(controller, client)
+    check(client.markedText == "大腸", "a host end-of-composition callback expires the preference with no pending text", client)
+}
+
+do {
+    let (controller, client) = field()
+    chooseLedger(controller, client)
+    send(controller, client, kVK_Tab, "\t", handled: false)
+    convertHomophone(controller, client)
+    check(client.markedText == "大腸", "Tab passed to the host clears the preference before focus navigation", client)
+}
+
+do {
+    let (controller, client) = field()
+    chooseLedger(controller, client)
+    controller.deactivateServer(client)
+    controller.activateServer(client)
+    convertHomophone(controller, client)
+    check(client.markedText == "大腸", "IME deactivation clears the preference even if the same field returns", client)
+}
+
+do {
+    let (controller, client) = field()
+    client.clientID = nil
+    chooseLedger(controller, client)
+    client.clientID = "synthetic"
+    convertHomophone(controller, client)
+    check(client.markedText == "大腸", "a field without an identifier cannot seed a temporary preference", client)
+}
+
+do {
+    let (controller, client) = field()
+    convertHomophone(controller, client, candidates: ["台帳", "大腸"])
+    send(controller, client, kVK_Return, "\r")
+    convertHomophone(controller, client)
+    check(client.markedText == "大腸", "confirming the untouched default does not seed a preference", client)
+}
+
+do {
+    let (controller, client) = field()
+    convertHomophone(controller, client, candidates: ["大腸", "台帳"])
+    send(controller, client, kVK_DownArrow, "\u{F701}")
+    controller.commitComposition(client)
+    convertHomophone(controller, client)
+    check(client.markedText == "大腸", "a selected candidate forced to commit by the host does not seed a preference", client)
+}
+
+do {
+    let (controller, client) = field()
+    convertHomophone(controller, client, candidates: ["大腸", "台帳"])
+    send(controller, client, kVK_DownArrow, "\u{F701}")
+    send(controller, client, kVK_Escape, "\u{1B}")
+    send(controller, client, kVK_Return, "\r")
+    convertHomophone(controller, client)
+    check(client.markedText == "大腸", "a selection canceled before confirmation does not seed a preference", client)
+}
+
+do {
+    let (controller, client) = field()
+    convertHomophone(controller, client)
+    controller.addSyntheticCorrection("台帳")
+    controller.selectSyntheticCandidate("台帳")
+    send(controller, client, kVK_Return, "\r")
+    convertHomophone(controller, client)
+    check(client.markedText == "大腸" && client.learned.isEmpty, "a typo correction does not seed either learning path", client)
+}
+
+for (code, key, modifiers) in [(kVK_ANSI_Z, "z", NSEvent.ModifierFlags.command), (kVK_Delete, "\u{7F}", [])] {
+    let (controller, client) = field()
+    chooseLedger(controller, client)
+    send(controller, client, code, key, modifiers: modifiers, handled: false)
+    convertHomophone(controller, client)
+    check(client.markedText == "大腸", "undo or deleting committed text clears the preference", client)
+}
+
+do {
+    let (controller, client) = field()
+    try LocalConversion.saveSettings(["CandidateLearning": "disabled"])
+    chooseLedger(controller, client)
+    try LocalConversion.saveSettings(["CandidateLearning": "enabled"])
+    convertHomophone(controller, client)
+    check(client.markedText == "大腸", "learning disabled at confirmation does not seed a preference", client)
+}
+
+do {
+    let (controller, client) = field()
+    chooseLedger(controller, client)
+    convertHomophone(controller, client, keys: "daichouutsuru", candidates: ["大腸映る"])
+    for _ in 0..<3 { send(controller, client, kVK_LeftArrow, "\u{F702}", modifiers: .shift) }
+    controller.finishSyntheticConversion(["大腸", "台帳"])
+    check(client.markedText == "台帳うつる", "the temporary preference can apply to a separately converted segment", client)
+    send(controller, client, kVK_RightArrow, "\u{F703}")
+    controller.finishSyntheticConversion(["映る", "移る"])
+    send(controller, client, kVK_LeftArrow, "\u{F702}")
+    controller.finishSyntheticConversion(["大腸", "台帳"])
+    send(controller, client, kVK_Return, "\r")
+    check(client.learned.filter { $0.candidate.text == "台帳" }.count == 1,
+          "revisiting and accepting an automatically promoted segment does not record a second selection", client)
+}
+
+do {
+    let client = Probe()
+    let choice = CandidateSelection(candidate: .init(reading: "だいちょう", text: "台帳"), context: "")
+    let request = ConversionRequest(prefix: "", reading: choice.candidate.reading, context: "")
+    CandidateHistory.record([choice])
+    check(CandidateHistory.ranking(for: request, primary: "大腸").first == "大腸",
+          "one record alone does not promote a persisted candidate", client)
+    CandidateHistory.record([choice])
+    check(CandidateHistory.ranking(for: request, primary: "大腸").first == "台帳",
+          "two records still promote a persisted candidate", client)
+}
+
+for (chosen, ordinary, topic, expected) in [
+    ("台帳", "大腸", "。内視鏡で", "大腸"),
+    ("台帳", "大腸", "。医師が内視鏡で", "大腸"),
+    ("台帳", "大腸", "。ないしきょうで", "大腸"),
+    ("大腸", "台帳", "。経理担当が備品の", "台帳"),
+    ("大腸", "台帳", "。棚卸しでは備品の", "台帳"),
+    ("台帳", "大腸", "。あと、", "台帳"),
+    ("大腸", "台帳", "。", "大腸")
+] {
+    let (controller, client) = field()
+    convertHomophone(controller, client, candidates: [ordinary, chosen])
+    send(controller, client, kVK_DownArrow, "\u{F701}")
+    send(controller, client, kVK_Return, "\r")
+    client.insertText(topic, replacementRange: client.selection)
+    convertHomophone(controller, client, candidates: [ordinary, chosen])
+    check(controller.displayedContext?.hasSuffix(topic) == true && client.markedText == expected,
+          "context after \(chosen)\(topic) gives \(expected)", client)
+    send(controller, client, kVK_Return, "\r")
+    client.insertText("", replacementRange: NSRange(location: 0, length: client.length()))
+    convertHomophone(controller, client, candidates: [ordinary, chosen])
+    check(client.markedText == ordinary, "no stale preference after \(chosen)\(topic)", client)
 }
 
 exit(failures == 0 ? 0 : 1)

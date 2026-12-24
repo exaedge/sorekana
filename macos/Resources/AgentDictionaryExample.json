@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "source_id": "example.personal-chat",
+  "revision": 1,
+  "generated_on": "2026-12-20",
+  "entries": [
+    {
+      "reading": "けんとう",
+      "surface": "検討",
+      "count": 12,
+      "last_seen": "2026-12-19",
+      "contexts": [
+        { "left_context": "次期版については", "count": 7, "last_seen": "2026-12-19" },
+        { "left_context": "採用を", "count": 3, "last_seen": "2026-12-18" }
+      ]
+    },
+    {
+      "reading": "けんとう",
+      "surface": "拳闘",
+      "count": 5,
+      "last_seen": "2026-12-18",
+      "contexts": [
+        { "left_context": "ボクシングの", "count": 5, "last_seen": "2026-12-18" }
+      ]
+    },
+    {
+      "reading": "ほしですく",
+      "surface": "HoshiDesk",
+      "count": 8,
+      "last_seen": null,
+      "contexts": []
+    },
+    {
+      "reading": "すいろん",
+      "surface": "推論",
+      "count": 3,
+      "last_seen": "2026-12-19",
+      "contexts": [
+        { "left_context": "実行条件。\n", "count": 2, "last_seen": "2026-12-19" }
+      ]
+    }
+  ]
+}

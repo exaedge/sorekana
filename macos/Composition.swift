@@ -210,6 +210,8 @@ struct Composition {
         var reading: String
         var chosen: String? = nil
         var learnedChoice: CandidateSelection? = nil
+        var explicitlyChosen = false
+        var temporarilyPromoted = false
         var text: String { chosen ?? reading }
     }
 
@@ -241,10 +243,13 @@ struct Composition {
     private(set) var requestedIndex: Int?
     private var pendingMovement = 0
     private var choseCandidate = false
+    private var explicitlyChoseCandidate = false
+    private var temporarilyPromotedCandidate: String?
     private var hasConversionResult = false
     private var ranges: ConversionRanges?
 
     var hasConversionRanges: Bool { ranges != nil }
+    var canUseTemporaryPreference: Bool { ranges.map { $0.parts[$0.active].chosen == nil } ?? true }
     var candidates: [String] { showingCharacterForms ? characterForms.map(\.text) : ordinaryCandidates }
     var hasCharacterForms: Bool {
         displayedRequest.map { $0.localCandidates == nil || $0.latin != nil } ?? false
@@ -253,6 +258,7 @@ struct Composition {
     private func activeChoice(acceptDefault: Bool = false) -> CandidateSelection? {
         guard choseCandidate || (acceptDefault && hasConversionResult),
               !showingCharacterForms, let candidate, !correctionCandidates.contains(candidate),
+              explicitlyChoseCandidate || candidate != temporarilyPromotedCandidate,
               let displayedRequest else { return nil }
         let primary = displayedRequest.reading
         var reading = primary
@@ -281,6 +287,15 @@ struct Composition {
             let left = String(String.UnicodeScalarView(context.unicodeScalars.suffix(64)))
             return CandidateSelection(candidate: choice.candidate, context: left, preeditKeys: choice.preeditKeys)
         }
+    }
+
+    func choiceToPreferOnce(_ learning: Learning) -> LearnedCandidate? {
+        guard learning != .none else { return nil }
+        if explicitlyChoseCandidate { return activeChoice()?.candidate }
+        guard let ranges, let index = ranges.parts.indices.reversed().first(where: {
+            $0 != ranges.active && ranges.parts[$0].explicitlyChosen
+        }) else { return nil }
+        return ranges.parts[index].learnedChoice?.candidate
     }
     var displayedPrefix: String {
         guard let request = displayedRequest else { return "" }
@@ -319,7 +334,11 @@ struct Composition {
     var acceptsApostrophe: Bool { roman.last == "n" }
 
     private func readingFromRomaji(finalize: Bool) -> String {
-        return Romaji.kana(roman, finalize: finalize, reuseSecondN: manualSecondNReuse ?? learnedSecondNReuse ?? false)
+        romanReading(finalize: finalize).text
+    }
+
+    private func romanReading(finalize: Bool) -> (text: String, literalPrefix: String) {
+        Romaji.readingWithLiteralPrefix(roman, finalize: finalize, reuseSecondN: manualSecondNReuse ?? learnedSecondNReuse ?? false)
     }
 
     private mutating func updateLearnedReading(_ learnedReading: (String) -> String?) {
@@ -425,7 +444,8 @@ struct Composition {
     mutating func beginConversion(numberWidth: NumberWidth = .halfwidth, punctuation: PunctuationPreferences = .init(),
                                   context: () -> String? = { "" }) -> ConversionRequest? {
         guard !isEmpty, request == nil, candidate == nil else { return nil }
-        let kana = readingFromRomaji(finalize: true)
+        let romanReading = romanReading(finalize: true)
+        let kana = romanReading.text
         let text = textPrefix + kana
         if text.isEmpty, let forms = KeyboardSymbol.candidates(for: trailingSymbols) {
             let next = ConversionRequest(prefix: "", reading: trailingSymbols, localCandidates: forms)
@@ -446,8 +466,11 @@ struct Composition {
         let typedLatin = String(asciiPrefix.reversed()) + roman
         let latin = typedLatin.contains(where: Self.isASCIILetter)
             ? LiteralCandidate(text: typedLatin, prefix: String(textPrefix.dropLast(asciiPrefix.count))) : nil
-        let typoKeys = textPrefix.isEmpty && Romaji.canCorrect(roman, reading: kana) ? roman : nil
-        if let latin, kana.contains(where: Self.isASCIILetter) || (roman.isEmpty && !asciiPrefix.isEmpty) {
+        let japaneseSuffix = kana.dropFirst(romanReading.literalPrefix.count)
+        let mixedLatin = !romanReading.literalPrefix.isEmpty && !japaneseSuffix.isEmpty
+            && !japaneseSuffix.contains(where: Self.isASCIILetter)
+        let typoKeys = textPrefix.isEmpty && !mixedLatin && Romaji.canCorrect(roman, reading: kana) ? roman : nil
+        if let latin, (kana.contains(where: Self.isASCIILetter) && !mixedLatin) || (roman.isEmpty && !asciiPrefix.isEmpty) {
             let left = String(String.UnicodeScalarView(((context() ?? "") + latin.prefix).unicodeScalars.suffix(64)))
             var local = ConversionRequest(prefix: latin.prefix, reading: String(text.dropFirst(latin.prefix.count)),
                                           context: left, latin: latin, typoKeys: typoKeys)
@@ -467,8 +490,8 @@ struct Composition {
         let reading = String(suffix.reversed())
         var alternateReading: String?
         if roman.contains("nn") {
-            let usual = Romaji.kana(roman, finalize: true)
-            let alternate = kana == usual ? Romaji.kana(roman, finalize: true, reuseSecondN: true) : usual
+            let usual = Romaji.readingWithLiteralPrefix(roman, finalize: true).text
+            let alternate = kana == usual ? Romaji.readingWithLiteralPrefix(roman, finalize: true, reuseSecondN: true).text : usual
             if alternate != kana {
                 let other = (textPrefix + alternate).dropFirst(prefix.count)
                 if (1...128).contains(other.count) { alternateReading = String(other) }
@@ -521,6 +544,8 @@ struct Composition {
         if let candidate {
             layout.parts[layout.active].chosen = candidate
             layout.parts[layout.active].learnedChoice = activeChoice(acceptDefault: offset > 0)
+            layout.parts[layout.active].explicitlyChosen = explicitlyChoseCandidate
+            layout.parts[layout.active].temporarilyPromoted = !explicitlyChoseCandidate && candidate == temporarilyPromotedCandidate
         }
         layout.active += offset
         return beginRangeConversion(layout)
@@ -537,6 +562,8 @@ struct Composition {
         ordinarySelection = 0
         selection = 0
         choseCandidate = false
+        explicitlyChoseCandidate = false
+        temporarilyPromotedCandidate = nil
         hasConversionResult = false
 
         let context = String(String.UnicodeScalarView((layout.original.context + layout.before).unicodeScalars.suffix(64)))
@@ -572,7 +599,8 @@ struct Composition {
     }
 
     mutating func finishConversion(_ completed: ConversionRequest, candidates results: [String],
-                                   alternateCandidate: String? = nil, initialCorrections: [String] = []) -> Bool {
+                                   alternateCandidate: String? = nil, initialCorrections: [String] = [],
+                                   temporaryCandidate: String? = nil) -> Bool {
         guard request == completed else { return false }
         request = nil
         guard !results.isEmpty || ranges != nil else {
@@ -587,6 +615,7 @@ struct Composition {
         let latin = completed.latin.map { [$0.text] } ?? []
         let activePart = ranges.map { $0.parts[$0.active] }
         let chosen = activePart?.chosen
+        temporarilyPromotedCandidate = activePart?.temporarilyPromoted == true ? chosen : temporaryCandidate
         var converted = results
         if completed.localCandidates == nil, completed.reading.contains(where: PunctuationPreferences.includes),
            let first = results.first {
@@ -605,6 +634,7 @@ struct Composition {
         if let chosen, let index = candidates.firstIndex(of: chosen) {
             selection = index
             choseCandidate = activePart?.learnedChoice != nil
+            explicitlyChoseCandidate = activePart?.explicitlyChosen == true
         }
         _ = moveCandidate(by: pendingMovement % candidates.count)
         pendingMovement = 0
@@ -706,14 +736,20 @@ struct Composition {
     mutating func selectCandidate(at index: Int) -> Bool {
         guard candidates.indices.contains(index) else { return false }
         selection = index
-        if !showingCharacterForms { choseCandidate = true }
+        if !showingCharacterForms {
+            choseCandidate = true
+            explicitlyChoseCandidate = true
+        }
         return true
     }
 
     mutating func moveCandidate(by offset: Int) -> String? {
         guard !candidates.isEmpty else { return nil }
         let next = (selection + offset + candidates.count) % candidates.count
-        if !showingCharacterForms, next != selection { choseCandidate = true }
+        if !showingCharacterForms, next != selection {
+            choseCandidate = true
+            explicitlyChoseCandidate = true
+        }
         selection = next
         return candidate
     }
@@ -989,6 +1025,49 @@ enum Romaji {
             keys.insert(removed, at: index)
         }
         return readings
+    }
+
+    static func readingWithLiteralPrefix(_ roman: String, finalize: Bool, reuseSecondN: Bool = false) -> (text: String, literalPrefix: String) {
+        let converted = kana(roman, finalize: finalize, reuseSecondN: reuseSecondN)
+        let consonants = roman.prefix { $0.asciiValue.map { (97...122).contains($0) } == true && !vowels.contains($0) }
+        guard consonants.count >= 2 else { return (converted, "") }
+
+        // Locate the first complete syllable. An impossible leading consonant sequence can be a literal acronym.
+        var boundary = consonants.endIndex
+        if let next = roman[boundary...].first, vowels.contains(next) {
+            boundary = consonants.indices.first { index in
+                let tail = roman[index...]
+                return (1...tail.prefix(4).count).contains { syllables[String(tail.prefix($0))] != nil }
+            } ?? boundary
+        } else if roman[boundary...].first != nil, roman[boundary...].first != "'" {
+            return (converted, "")
+        }
+
+        // Retain explicit Japanese n' / nn and a doubled consonant before a Japanese syllable.
+        let suffix = roman[boundary...]
+        if suffix.first == "'", roman[..<boundary].last == "n" {
+            boundary = roman.index(before: boundary)
+        } else if roman[..<boundary].hasSuffix("nn") {
+            boundary = roman.index(boundary, offsetBy: -2)
+        } else if let last = roman[..<boundary].last, last == suffix.first, last != "n" {
+            boundary = roman.index(before: boundary)
+        }
+        let leading = roman[..<boundary]
+        guard leading.count >= 2 else { return (converted, "") }
+
+        let parsed = kana(String(leading), finalize: true)
+        // One unconverted letter next to ん can be a missing vowel (znmenn -> 全面).
+        guard parsed.filter({ $0.isASCII && $0.isLetter }).count >= 2 else { return (converted, "") }
+        let incomplete = parsed.reversed().prefix { $0.asciiValue.map { (97...122).contains($0) } == true }
+        let completed = parsed.dropLast(incomplete.count)
+        let unfinished = String(incomplete.reversed())
+        // sh, ts, sy and other valid romaji prefixes must stay eligible for typo correction.
+        if !completed.contains(where: { $0.isASCII && $0.isLetter }),
+           unfinished.isEmpty || syllables.keys.contains(where: { $0.hasPrefix(unfinished) }) {
+            return (converted, "")
+        }
+        let prefix = String(leading)
+        return (prefix + kana(String(roman[boundary...]), finalize: finalize, reuseSecondN: reuseSecondN), prefix)
     }
 
     static func kana(_ roman: String, finalize: Bool, reuseSecondN: Bool = false) -> String {

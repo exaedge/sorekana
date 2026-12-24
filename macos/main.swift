@@ -21,6 +21,13 @@ final class LocalIMEController: IMKInputController {
     private var recentClientCommit: (draft: SuspendedComposition, time: TimeInterval)?
     private var numberWidth: NumberWidth = .halfwidth
     private var punctuation = PunctuationPreferences()
+    private var temporaryPreference: TemporaryPreference?
+
+    private struct TemporaryPreference {
+        weak var sender: AnyObject?
+        let clientID: String
+        let candidate: LearnedCandidate
+    }
 
     // Only retain the keys following a deferred confirmation, never the original NSEvent.
     private struct Key {
@@ -62,8 +69,12 @@ final class LocalIMEController: IMKInputController {
 
     override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
         guard let event, event.type == .keyDown, let client = sender as? IMKTextInput else { return false }
+        checkTemporaryPreferenceClient(client)
         recentClientCommit = nil
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if modifiers.contains(.command), event.charactersIgnoringModifiers?.lowercased() == "z" {
+            temporaryPreference = nil
+        }
         if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "a" {
             resumeIfNeeded(in: client)
             return selectAllMarkedText(in: client)
@@ -141,6 +152,7 @@ final class LocalIMEController: IMKInputController {
             }
             let step = previous ? -1 : 1
             if moveCandidate(by: step, in: client) { return true }
+            if keyCode == kVK_Tab { temporaryPreference = nil }
         case kVK_RightArrow, kVK_LeftArrow:
             let offset = keyCode == kVK_RightArrow ? 1 : -1
             let converting = composition.request != nil || composition.displayedRequest != nil
@@ -181,7 +193,10 @@ final class LocalIMEController: IMKInputController {
             mark(in: client)
             return true
         case kVK_Delete:
-            guard !composition.isEmpty else { return false }
+            guard !composition.isEmpty else {
+                temporaryPreference = nil
+                return false
+            }
             resetReportPrompt()
             composition.backspace()
             if queued != composition.request { queued = nil }
@@ -260,6 +275,7 @@ final class LocalIMEController: IMKInputController {
     }
 
     override func commitComposition(_ sender: Any!) {
+        temporaryPreference = nil
         guard !composition.isEmpty else { return }
         if let client = sender as? IMKTextInput {
             if let draft = draftForResume(in: client) {
@@ -272,6 +288,7 @@ final class LocalIMEController: IMKInputController {
     }
 
     override func deactivateServer(_ sender: Any!) {
+        temporaryPreference = nil
         resetReportPrompt()
         if let client = sender as? IMKTextInput {
             let justCommitted = recentClientCommit.flatMap { entry in
@@ -290,6 +307,7 @@ final class LocalIMEController: IMKInputController {
     }
 
     override func activateServer(_ sender: Any!) {
+        temporaryPreference = nil
         super.activateServer(sender)
         resetReportPrompt()
         (numberWidth, punctuation) = LocalConversion.typingPreferences()
@@ -299,10 +317,44 @@ final class LocalIMEController: IMKInputController {
     }
 
     override func didCommand(by selector: Selector!, client sender: Any!) -> Bool {
-        guard selector == NSSelectorFromString("selectAll:"), let client = sender as? IMKTextInput else { return false }
+        guard let client = sender as? IMKTextInput else { return false }
+        checkTemporaryPreferenceClient(client)
+        guard selector == NSSelectorFromString("selectAll:") else { return false }
         recentClientCommit = nil
         resumeIfNeeded(in: client)
         return selectAllMarkedText(in: client)
+    }
+
+    private func checkTemporaryPreferenceClient(_ client: IMKTextInput) {
+        guard let preference = temporaryPreference else { return }
+        if preference.sender !== (client as AnyObject) || client.uniqueClientIdentifierString() != preference.clientID {
+            temporaryPreference = nil
+        }
+    }
+
+    private static let weakFragments: Set<String> = [
+        "", "は", "が", "を", "に", "で", "と", "の", "も", "へ", "や", "から", "まで",
+        "あと", "それと", "それから", "では", "あの", "えっと"
+    ]
+
+    private static func lacksContext(_ context: String, after choice: String) -> Bool {
+        let separators = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
+        let text = context.trimmingCharacters(in: separators)
+        if weakFragments.contains(text) { return true }
+        // The previous confirmation itself adds no new cue for the next conversion.
+        guard let previous = text.range(of: choice, options: .backwards) else { return false }
+        let before = String(text[..<previous.lowerBound]).trimmingCharacters(in: separators)
+        let after = String(text[previous.upperBound...]).trimmingCharacters(in: separators)
+        return weakFragments.contains(before) && weakFragments.contains(after)
+    }
+
+    private func takeTemporaryPreference(for request: ConversionRequest, in client: IMKTextInput) -> String? {
+        checkTemporaryPreferenceClient(client)
+        guard let preference = temporaryPreference, preference.candidate.reading == request.reading,
+              CandidateHistory.canLearn(request), composition.canUseTemporaryPreference else { return nil }
+        temporaryPreference = nil
+        guard CandidateHistory.isEnabled, Self.lacksContext(request.context, after: preference.candidate.text) else { return nil }
+        return preference.candidate.text
     }
 
     private func selectAllMarkedText(in client: IMKTextInput) -> Bool {
@@ -562,14 +614,16 @@ final class LocalIMEController: IMKInputController {
             let result = try? LocalConversion.primary(for: request)
             let candidate = result?.primary
             let ranking = candidate.map { CandidateHistory.rankedConversion(for: request, primary: $0.text) }
-            var ranked = ranking?.candidates ?? []
+            let dictionary = AgentDictionaryStore.rank(reading: request.reading, context: request.context,
+                                                       ordinary: ranking?.candidates ?? [], learned: ranking?.hasLearnedPreference ?? false)
+            var ranked = dictionary.candidates
             let alternate = result?.alternate.flatMap { ranked.contains($0) ? nil : $0 }
             if let alternate {
                 ranked.insert(alternate, at: 1)
             }
             DispatchQueue.main.async { [weak self, ranked] in
                 self?.primaryFinished(request, candidate: candidate, ranked: ranked, alternate: alternate,
-                                      hasLearnedPreference: ranking?.hasLearnedPreference ?? false)
+                                      hasLearnedPreference: dictionary.hasPreference)
             }
         }
     }
@@ -600,8 +654,15 @@ final class LocalIMEController: IMKInputController {
                                  alternate: String?, hasLearnedPreference: Bool = false) {
         running = false
         defer { startQueuedConversion() }
-        guard composition.finishConversion(request, candidates: ranked, alternateCandidate: alternate) else { return }
+        guard composition.request == request else { return }
         guard let client = client() else { clear(); return }
+        let preference = ranked.isEmpty ? nil : takeTemporaryPreference(for: request, in: client)
+        let promoted = preference == ranked.first ? nil : preference
+        let ranked = promoted.map { text in [text] + ranked.filter { $0 != text } } ?? ranked
+        let hasLearnedPreference = hasLearnedPreference || promoted != nil
+        guard composition.finishConversion(request, candidates: ranked,
+                                           alternateCandidate: alternate == promoted ? nil : alternate,
+                                           temporaryCandidate: promoted) else { return }
         let waitForNumber = composition.requestedIndex.map { !composition.candidates.indices.contains($0) } ?? false
         if composition.commitWhenReady, candidate == nil || !waitForNumber {
             let learning = composition.deferredLearning
@@ -647,6 +708,9 @@ final class LocalIMEController: IMKInputController {
                     }
                 }
             }
+        } else if !ranked.isEmpty {
+            mark(in: client)
+            refreshCandidateWindow(in: client)
         } else {
             if composition.hasConversionRanges {
                 mark(in: client)
@@ -696,6 +760,10 @@ final class LocalIMEController: IMKInputController {
         guard !composition.isEmpty || !suffix.isEmpty else { return }
         resetReportPrompt()
         let choices = composition.choicesToLearn(learning)
+        if let candidate = composition.choiceToPreferOnce(learning), CandidateHistory.isEnabled,
+           let clientID = client.uniqueClientIdentifierString(), !clientID.isEmpty {
+            temporaryPreference = TemporaryPreference(sender: client as AnyObject, clientID: clientID, candidate: candidate)
+        }
         let text = composition.commit() + suffix
         allMarkedTextSelected = false
         queued = nil
@@ -705,6 +773,7 @@ final class LocalIMEController: IMKInputController {
     }
 
     private func clear() {
+        temporaryPreference = nil
         resetReportPrompt()
         composition.cancel()
         allMarkedTextSelected = false
@@ -766,6 +835,18 @@ private func runSelfTest() -> Bool {
     guard CandidatePalette.hex(custom.key) == "#FFFF00", CandidatePalette.hex(custom.base) == "#101010",
           custom.selectedText == .black, custom.text == .white,
           CandidatePalette.hex(facet.key) == "#7046C8", CandidatePalette.hex(facet.base) == "#171423" else { return false }
+    guard custom.fontScale == .standard,
+          CandidateFontScale(settings: [CandidateFontScale.setting: "invalid"]) == .standard,
+          CandidateFontScale(settings: [CandidateFontScale.setting: "0"]) == .standard,
+          CandidateFontScale.allCases.map(\.rawValue) == [80, 100, 120, 140, 160] else { return false }
+    for scale in CandidateFontScale.allCases {
+        let palette = CandidatePalette(settings: [CandidateFontScale.setting: String(scale.rawValue)])
+        guard palette.fontScale == scale,
+              abs(scale.font.pointSize - NSFont.systemFontSize * scale.factor) < 0.01,
+              abs(scale.numberFont.pointSize - (NSFont.smallSystemFontSize - 1) * scale.factor) < 0.01,
+              abs(scale.widthFont.pointSize - NSFont.smallSystemFontSize * scale.factor) < 0.01,
+              scale.rowHeight == ceil(22 * scale.factor), scale.numberWidth == ceil(14 * scale.factor) else { return false }
+    }
     guard let controller = Bundle.main.object(forInfoDictionaryKey: "InputMethodServerControllerClass") as? String,
           NSClassFromString(controller) === LocalIMEController.self,
           Romaji.kana("konnnichiha", finalize: true) == "こんにちは",
@@ -1159,6 +1240,35 @@ private func runSelfTest() -> Bool {
           composition.finishConversion(mixed, candidates: ["派"]), composition.markedText == "IME派",
           composition.commit() == "IME派" else { return false }
 
+    for (keys, prefix, reading, converted) in [("vpnkitta", "vpn", "きった", "切った"),
+                                               ("svntukau", "svn", "つかう", "使う"),
+                                               ("vpkitta", "vp", "きった", "切った"),
+                                               ("dnskitta", "dns", "きった", "切った"),
+                                               ("httpkitta", "http", "きった", "切った"),
+                                               ("vpnnihongo", "vpn", "にほんご", "日本語")] {
+        for key in keys { guard composition.append(key) else { return false } }
+        guard composition.markedText == prefix + reading,
+              let request = composition.beginConversion(context: { "直前の文字" }),
+              request.prefix == prefix, request.reading == reading, request.context == "直前の文字" + prefix,
+              request.localCandidates == nil, request.typoKeys == nil,
+              composition.finishConversion(request, candidates: [converted]),
+              composition.markedText == prefix + converted, composition.candidates.contains(keys),
+              composition.commit() == prefix + converted else { return false }
+    }
+    for key in "vpn" { guard composition.append(key) else { return false } }
+    guard composition.markedText == "vpn", composition.commit() == "vpn" else { return false }
+    for key in "vpnkitta" { guard composition.append(key) else { return false } }
+    guard let request = composition.beginConversion(), composition.finishConversion(request, candidates: ["切った"]),
+          composition.cancelConversion(), composition.markedText == "vpnきった",
+          let retry = composition.beginConversion(), retry.prefix == "vpn", retry.reading == "きった",
+          composition.finishConversion(retry, candidates: ["切った"]), composition.commit() == "vpn切った" else { return false }
+    for keys in ["shtemukae", "tsgu", "tsguu", "sysin", "sykaen", "znmenn", "znkousha", "hnmenn", "hntai"] {
+        for key in keys { guard composition.append(key) else { return false } }
+        guard let request = composition.beginConversion(), request.localCandidates?.first == keys,
+              request.typoKeys == keys else { return false }
+        composition.cancel()
+    }
+
     for key in "utsuru" { guard composition.append(key) else { return false } }
     guard let learning = composition.beginConversion(context: { "次の席に" }),
           composition.finishConversion(learning, candidates: ["映る", "移る"]),
@@ -1199,6 +1309,10 @@ private func runSelfTest() -> Bool {
           composition.cancelConversion(), composition.activeSelection == nil, composition.markedText == "かな",
           !composition.finishConversion(split, candidates: ["可"]) else { return false }
     return composition.commit() == "かな" && composition.isEmpty
+}
+
+if let command = CommandLine.arguments.dropFirst().first, ["dictionary", "mcp"].contains(command) {
+    exit(AgentDictionaryCommands.execute(Array(CommandLine.arguments.dropFirst())))
 }
 
 if CommandLine.arguments.dropFirst().first == "--self-test" {

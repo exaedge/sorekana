@@ -14,18 +14,21 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     private let number = NSPopUpButton()
     private let period = NSPopUpButton()
     private let comma = NSPopUpButton()
+    private let candidateFontScale = NSPopUpButton()
     private let theme = NSPopUpButton()
     private let keyColor = NSColorWell()
     private let baseColor = NSColorWell()
     private let learning = NSButton(checkboxWithTitle: InterfaceLanguage.current.text("settings.enable_learning"), target: nil, action: nil)
     private let historyButton = NSButton(title: InterfaceLanguage.current.text("settings.open_history"), target: nil, action: nil)
     private lazy var history = CandidateHistoryWindow()
+    private let dictionaryButton = NSButton(title: InterfaceLanguage.current.text("settings.open_dictionary"), target: nil, action: nil)
+    private lazy var agentDictionary = AgentDictionaryWindow()
     private let reportPrompts = NSButton(checkboxWithTitle: InterfaceLanguage.current.text("settings.enable_report_prompts"), target: nil, action: nil)
     private let reportsButton = NSButton(title: InterfaceLanguage.current.text("settings.open_reports"), target: nil, action: nil)
     private lazy var reports = CandidateReportWindow()
     private let status = NSTextField(wrappingLabelWithString: "")
     private var savedPreferences: [String: String] = [:]
-    private var preferenceControls: [NSControl] { [language, model, number, period, comma, theme, keyColor, baseColor, learning, reportPrompts] }
+    private var preferenceControls: [NSControl] { [language, model, number, period, comma, candidateFontScale, theme, keyColor, baseColor, learning, reportPrompts] }
 
     @MainActor
     static func openFromInputMenu() {
@@ -62,7 +65,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
 
     init() {
         let minimumWidth: CGFloat = 440
-        let height: CGFloat = CandidateReports.isAvailable ? 516 : 492
+        let height: CGFloat = CandidateReports.isAvailable ? 584 : 560
         let padding: CGFloat = 24
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: minimumWidth, height: height),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -89,6 +92,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             add("\(label)  \(style.period)", value: style.rawValue, to: period)
             add("\(label)  \(style.comma)", value: style.rawValue, to: comma)
         }
+        for scale in CandidateFontScale.allCases { add(scale.title, value: String(scale.rawValue), to: candidateFontScale) }
         for preset in CandidateTheme.allCases { add(preset.title, value: preset.rawValue, to: theme) }
         for well in [keyColor, baseColor] {
             well.colorWellStyle = .minimal
@@ -98,6 +102,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         let fields: [(String, NSControl)] = [(InterfaceLanguage.current.text("settings.interface_language"), language),
                       (InterfaceLanguage.current.text("settings.model"), model), (InterfaceLanguage.current.text("settings.number_width"), number),
                       (InterfaceLanguage.current.text("settings.period"), period), (InterfaceLanguage.current.text("settings.comma"), comma),
+                      (InterfaceLanguage.current.text("settings.candidate_font_scale"), candidateFontScale),
                       (InterfaceLanguage.current.text("settings.candidate_theme"), theme),
                       (InterfaceLanguage.current.text("settings.key_color"), keyColor),
                       (InterfaceLanguage.current.text("settings.base_color"), baseColor)]
@@ -116,7 +121,9 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         reportsButton.action = #selector(showReports(_:))
         let reportControls = NSStackView(views: [reportPrompts, reportsButton])
         reportControls.spacing = 12
-        let options = NSStackView(views: CandidateReports.isAvailable ? [learningControls, reportControls] : [learningControls])
+        dictionaryButton.target = self
+        dictionaryButton.action = #selector(showAgentDictionary(_:))
+        let options = NSStackView(views: CandidateReports.isAvailable ? [learningControls, reportControls, dictionaryButton] : [learningControls, dictionaryButton])
         options.orientation = .vertical
         options.alignment = .leading
         options.spacing = 8
@@ -208,6 +215,10 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         if let window { history.present(in: window) }
     }
 
+    @objc private func showAgentDictionary(_ sender: Any?) {
+        if let window { agentDictionary.present(in: window) }
+    }
+
     @objc private func showReports(_ sender: Any?) {
         if CandidateReports.isAvailable, let window { reports.present(in: window) }
     }
@@ -245,6 +256,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         select(settings["NumberWidth"] ?? "halfwidth", in: number)
         select(settings["PeriodStyle"] ?? "japanese", in: period)
         select(settings["CommaStyle"] ?? "japanese", in: comma)
+        select(String(CandidateFontScale(settings: settings).rawValue), in: candidateFontScale)
         displayPalette(settings)
         learning.state = settings["CandidateLearning"] == "enabled" ? .on : .off
         reportPrompts.state = settings[CandidateReports.promptSetting] == "enabled" ? .on : .off
@@ -259,7 +271,8 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
 
     private func selectedPreferences() -> [String: String] {
         let fields = [(InterfaceLanguage.setting, language), ("Model", model),
-                      ("NumberWidth", number), ("PeriodStyle", period), ("CommaStyle", comma), (CandidateTheme.setting, theme)]
+                      ("NumberWidth", number), ("PeriodStyle", period), ("CommaStyle", comma),
+                      (CandidateFontScale.setting, candidateFontScale), (CandidateTheme.setting, theme)]
         var preferences = ["CandidateLearning": learning.state == .on ? "enabled" : "disabled"]
         if CandidateReports.isAvailable {
             preferences[CandidateReports.promptSetting] = reportPrompts.state == .on ? "enabled" : "disabled"

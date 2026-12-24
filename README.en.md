@@ -2,9 +2,9 @@
 
 [日本語 README](README.md)
 
-Sorekana is a Japanese input method (IME) for Apple Silicon Macs, developed by ExaEdge. Its on-device AI uses context for kana-to-kanji conversion and can help correct romaji typing mistakes. Version 0.3.1 defaults to a conversion model optimized for Core ML. The open-source developer preview includes source code, a CLI, and build instructions.
+Sorekana is a Japanese input method (IME) for Apple Silicon Macs, developed by ExaEdge. Its on-device AI uses context for kana-to-kanji conversion and can help correct romaji typing mistakes. Version 0.3.4 defaults to a conversion model optimized for Core ML. The open-source developer preview includes source code, a CLI, and build instructions.
 
-[Try it on your Mac](#install-from-a-package) · [CLI and source builds](#for-developers) · [Roadmap (Japanese)](ROADMAP.md)
+[Try it on your Mac](#install-from-a-package) · [CLI and source builds](#for-developers) · [Personal dictionaries and MCP](#personal-dictionaries-and-mcp) · [Roadmap (Japanese)](ROADMAP.md)
 
 ![Sorekana — on-device AI Japanese input for macOS](docs/assets/sorekana-github-hero.jpg)
 
@@ -12,9 +12,9 @@ Sorekana is a Japanese input method (IME) for Apple Silicon Macs, developed by E
 
 ### Install from a package
 
-Version 0.3.1 for Apple Silicon Macs is an unsigned, unnotarized open-source developer preview. Try it at your own risk.
+Version 0.3.4 for Apple Silicon Macs is an unsigned, unnotarized open-source developer preview. Try it at your own risk.
 
-1. Download `Sorekana-0.3.1-macos-arm64.pkg` from the [v0.3.1 preview and SHA-256](https://github.com/exaedge/sorekana/releases/tag/v0.3.1) page and double-click to install.
+1. Download `Sorekana-0.3.4-macos-arm64.pkg` from the [v0.3.4 preview and SHA-256](https://github.com/exaedge/sorekana/releases/tag/v0.3.4) page and double-click to install.
 2. Open System Settings → Keyboard → Text Input → Edit → + and add Sorekana or それかな under Japanese. If it is missing from the list, log out and back in, then check again.
 
 If double-clicking does not open it, go to System Settings → Privacy & Security and scroll down to Security. If the file is listed there, click Open Anyway and confirm by choosing Open. [Apple’s instructions](https://support.apple.com/en-us/102445)
@@ -79,6 +79,27 @@ LOCAL_IME_ASSETS="$PWD/.local" "$app/Contents/MacOS/Sorekana" --self-test
 
 Copy a signed and notarized `Sorekana.app` to `~/Library/Input Methods/`. Follow step 2 to [add the input source](#install-from-a-package). [Apple’s input source guide](https://support.apple.com/en-au/guide/mac-help/mchlp1406/mac)
 
+### Personal dictionaries and MCP
+
+You can import personal dictionaries from JSON or connect a local agent via MCP. Review the entries before approving the first import.
+
+Open “Personal Dictionary…” in Settings to import a JSON dictionary created by an agent. The first import and removal of all dictionary entries require confirmation. You can allow subsequent automatic updates per source and manage entries, exclusions and revision restoration in the same window.
+
+To connect an agent, use “Copy MCP Configuration” to register the local stdio server with your MCP host. The agent can call `get_dictionary_spec` for extraction instructions and the format, then use `validate_dictionary`, `get_import_status`, `preview_import` and `import_dictionary` to validate and manage imports.
+
+Use `evaluate_standard_conversion` to check standard candidate ranks and prioritize specialized terms and hard-to-convert spellings. Review case variants with `validate_dictionary` or `preview_import`. Standard conversion evaluation uses the selected model and its ordinary dictionary additions. It excludes learned candidates, personal dictionaries, typo correction and keyboard-form rows. Evaluate up to 20 short readings and target spellings at a time, optionally with preceding context, locally.
+
+[JSON Schema](macos/Resources/AgentDictionarySchema.json) · [Synthetic example](macos/Resources/AgentDictionaryExample.json)
+
+For file-based CLI validation and submission, use the following commands. Approve the first import in Personal Dictionary Settings.
+
+```sh
+sorekana="$HOME/Library/Input Methods/Sorekana.app/Contents/MacOS/Sorekana"
+"$sorekana" dictionary validate ./dictionary.json
+"$sorekana" dictionary import --dry-run ./dictionary.json
+"$sorekana" dictionary import ./dictionary.json
+```
+
 ### Legacy GGUF models and CLI
 
 To use a legacy GGUF model in the app or from the CLI, follow these steps.
@@ -119,17 +140,17 @@ python3 tests/run_implicit_commit.py
 python3 tests/run_ja_conversion_cases.py --model kanakanji-edge-33m --output .local/ja-conversion-results.tsv
 ```
 
-## About v0.3.1
+## About v0.3.4
 
-This release prioritizes standard and learned conversion candidates, with typo corrections available as supplementary candidates. Correction processing follows the first candidate display to reduce conversion latency.
+You can adjust candidate text size and import personal dictionaries via JSON or MCP. When context is sparse, a candidate you explicitly select gets priority once for the same reading in the same field. Context such as a medical or accounting phrase takes precedence over this temporary choice.
 
 The public preview includes the Core ML conversion and decision models, extended dictionary, legacy GGUF model and its runtime. Existing installations with a legacy model selected can switch to the 35M model in Settings.
 
-Tested on macOS 27.3 on an Apple Silicon Mac. The input source build targets macOS 15.0. Testing on macOS 15 and a fresh installation on another Mac are pending. See the [v0.3.1 release](https://github.com/exaedge/sorekana/releases/tag/v0.3.1) for package details. [Requirements](docs/models.md#requirements)
+Tested on macOS 27.3 on an Apple Silicon Mac. The input source build targets macOS 15.0. Testing on macOS 15 and a fresh installation on another Mac are pending. See the [v0.3.4 release](https://github.com/exaedge/sorekana/releases/tag/v0.3.4) for package details. [Requirements](docs/models.md#requirements)
 
 ## Sorekana license
 
-Copyright 2026 ExaEdge. Sorekana's original source code, build scripts, public documentation, and synthetic tests are licensed under the Apache License 2.0. The preview icons in the public repository use the same license. The official app icon, input menu icons, and ExaEdge logo are excluded. [LICENSE](LICENSE) · [License scope and third-party notices](THIRD_PARTY_NOTICES.md)
+Copyright 2026 ExaEdge. Sorekana's original source code, build scripts, public documentation, and synthetic tests are licensed under the Apache License 2.0. The official app icon, input menu icons, and ExaEdge logo are excluded. [LICENSE](LICENSE) · [License scope and third-party notices](THIRD_PARTY_NOTICES.md)
 
 ## Model and runtime licenses
 

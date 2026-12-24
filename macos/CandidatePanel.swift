@@ -46,13 +46,39 @@ enum CandidateTheme: String, CaseIterable {
     var title: String { InterfaceLanguage.current.text("theme." + rawValue) }
 }
 
+enum CandidateFontScale: Int, CaseIterable {
+    case small = 80, standard = 100, large = 120, larger = 140, largest = 160
+
+    static let setting = "CandidateFontScale"
+
+    init(settings: [String: String]) {
+        self = settings[Self.setting].flatMap(Int.init).flatMap(Self.init(rawValue:)) ?? .standard
+    }
+
+    var title: String {
+        let percentage = "\(rawValue)%"
+        return self == .standard
+            ? String.localizedStringWithFormat(InterfaceLanguage.current.text("settings.candidate_font_default"), percentage)
+            : percentage
+    }
+
+    var factor: CGFloat { CGFloat(rawValue) / 100 }
+    var font: NSFont { .systemFont(ofSize: NSFont.systemFontSize * factor) }
+    var numberFont: NSFont { .monospacedDigitSystemFont(ofSize: (NSFont.smallSystemFontSize - 1) * factor, weight: .regular) }
+    var widthFont: NSFont { .systemFont(ofSize: NSFont.smallSystemFontSize * factor) }
+    var rowHeight: CGFloat { ceil(22 * factor) }
+    var numberWidth: CGFloat { ceil(14 * factor) }
+}
+
 struct CandidatePalette {
     let theme: CandidateTheme
     let key: NSColor
     let base: NSColor
+    let fontScale: CandidateFontScale
 
     init(settings: [String: String], appearance: NSAppearance? = NSApp?.effectiveAppearance) {
         theme = settings[CandidateTheme.setting].flatMap(CandidateTheme.init(rawValue:)) ?? .system
+        fontScale = CandidateFontScale(settings: settings)
         let dark = appearance?.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         switch theme {
         case .system:
@@ -116,9 +142,9 @@ final class CandidatePanel: NSPanel, NSTableViewDataSource, NSTableViewDelegate 
     private var reportHeight: NSLayoutConstraint?
     private var actionsHeight: NSLayoutConstraint?
     private let header = NSTableHeaderView(frame: NSRect(x: 0, y: 0, width: 0, height: 22))
-    private let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
-    private let numberFont = NSFont.monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize - 1, weight: .regular)
-    private let widthFont = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+    private var font = CandidateFontScale.standard.font
+    private var numberFont = CandidateFontScale.standard.numberFont
+    private var widthFont = CandidateFontScale.standard.widthFont
     private var candidates: [String] = []
     private var widths: [CandidateWidth?] = []
     private var includesKatakanaWidths = false
@@ -151,7 +177,7 @@ final class CandidatePanel: NSPanel, NSTableViewDataSource, NSTableViewDelegate 
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         table.headerView = nil
         table.style = .plain
-        table.rowHeight = 22
+        table.rowHeight = CandidateFontScale.standard.rowHeight
         table.intercellSpacing = .init(width: 0, height: 1)
         table.selectionHighlightStyle = .none
         table.setAccessibilityLabel(language.text("candidates.title"))
@@ -240,14 +266,21 @@ final class CandidatePanel: NSPanel, NSTableViewDataSource, NSTableViewDelegate 
             table.headerView = caption == nil ? nil : header
             header.needsDisplay = true
         }
+        let scaleChanged = self.palette.fontScale != palette.fontScale
         let paletteChanged = self.palette.theme != palette.theme || self.palette.key != palette.key || self.palette.base != palette.base
         let rowsChanged = languageChanged || self.candidates != candidates || self.layout != newLayout
-            || self.includesKatakanaWidths != includesKatakanaWidths || paletteChanged
+            || self.includesKatakanaWidths != includesKatakanaWidths || paletteChanged || scaleChanged
         let actionChanged = self.candidates.isEmpty || actionTitle != action || layout.canExpand != newLayout.canExpand || languageChanged
         let reportChanged = reportTitle != report
         let oldSelection = self.selection
         self.selection = selection
         self.palette = palette
+        if scaleChanged {
+            font = palette.fontScale.font
+            numberFont = palette.fontScale.numberFont
+            widthFont = palette.fontScale.widthFont
+            table.rowHeight = palette.fontScale.rowHeight
+        }
         backgroundColor = palette.base
         table.backgroundColor = palette.base
         separator.color = palette.base.blended(withFraction: 0.18, of: palette.text) ?? .separatorColor
@@ -285,8 +318,9 @@ final class CandidatePanel: NSPanel, NSTableViewDataSource, NSTableViewDelegate 
                 let annotationWidth = width.map { textWidth($0.annotation, font: widthFont) + 10 } ?? 0
                 return textWidth(candidate, font: font) + annotationWidth
             }
-            let columnWidth = min(max(112, ceil(candidateWidths.max() ?? 0) + 44), 420)
-            let otherWidths = [caption, report].compactMap { $0 }.map { textWidth($0, font: font) + 44 }
+            let padding = 30 + palette.fontScale.numberWidth
+            let columnWidth = min(max(112, ceil(candidateWidths.max() ?? 0) + padding), 420 * palette.fontScale.factor)
+            let otherWidths = [caption, report].compactMap { $0 }.map { textWidth($0, font: CandidateFontScale.standard.font) + 44 }
             let actionWidth = actions.fittingSize.width + 12
             preferredWidth = max(columnWidth * CGFloat(layout.columns), otherWidths.max() ?? 0, actionWidth)
         }
@@ -356,7 +390,7 @@ final class CandidatePanel: NSPanel, NSTableViewDataSource, NSTableViewDelegate 
         cell.textField = label
         var constraints = [
             numberLabel.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 8),
-            numberLabel.widthAnchor.constraint(equalToConstant: 14),
+            numberLabel.widthAnchor.constraint(equalToConstant: palette.fontScale.numberWidth),
             // The smaller digit glyphs sit slightly high when the label frames are centered.
             numberLabel.centerYAnchor.constraint(equalTo: label.centerYAnchor, constant: 1),
             label.leadingAnchor.constraint(equalTo: numberLabel.trailingAnchor, constant: 8),

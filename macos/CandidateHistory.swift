@@ -143,6 +143,19 @@ enum CandidateHistory {
         return Data(digest).base64EncodedString()
     }
 
+    static func contextKey3(_ context: String, using key: SymmetricKey) -> String {
+        let line = context.components(separatedBy: .newlines).last ?? ""
+        let ending = line.precomposedStringWithCanonicalMapping.trimmingCharacters(in: .whitespacesAndNewlines).suffix(3)
+        guard !ending.isEmpty else { return "" }
+        return Data(HMAC<SHA256>.authenticationCode(for: Data(ending.utf8), using: key)).base64EncodedString()
+    }
+
+    static func contextKey8(_ context: String, using key: SymmetricKey) -> String {
+        let ending = context.precomposedStringWithCanonicalMapping.trimmingCharacters(in: .whitespaces).suffix(8)
+        guard !ending.isEmpty else { return "" }
+        return Data(HMAC<SHA256>.authenticationCode(for: Data(ending.utf8), using: key)).base64EncodedString()
+    }
+
     static func ranking(for request: ConversionRequest, primary: String) -> [String] {
         rankedConversion(for: request, primary: primary).candidates
     }
@@ -216,7 +229,7 @@ enum CandidateHistory {
         notifyPreeditChange()
     }
 
-    private static var isEnabled: Bool {
+    static var isEnabled: Bool {
         (try? LocalConversion.settingsSnapshot()["CandidateLearning"]) == "enabled"
     }
 
@@ -338,19 +351,12 @@ enum CandidateHistory {
 
         func contextKey(_ context: String) -> String {
             // The old IME only captured the current line. Preserve its HMACs.
-            let line = context.components(separatedBy: .newlines).last ?? ""
-            let ending = line.precomposedStringWithCanonicalMapping.trimmingCharacters(in: .whitespacesAndNewlines).suffix(3)
-            guard !ending.isEmpty else { return "" }
-            let digest = HMAC<SHA256>.authenticationCode(for: Data(ending.utf8), using: key)
-            return Data(digest).base64EncodedString()
+            return CandidateHistory.contextKey3(context, using: key)
         }
 
         func contextKey8(_ context: String) -> String {
             // A line break is part of the long context, including at line start.
-            let ending = context.precomposedStringWithCanonicalMapping.trimmingCharacters(in: .whitespaces).suffix(8)
-            guard !ending.isEmpty else { return "" }
-            let digest = HMAC<SHA256>.authenticationCode(for: Data(ending.utf8), using: key)
-            return Data(digest).base64EncodedString()
+            return CandidateHistory.contextKey8(context, using: key)
         }
 
         func run(_ sql: String, bindings: [String] = [], row: (OpaquePointer) -> Void = { _ in }) throws {

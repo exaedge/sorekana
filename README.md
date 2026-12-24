@@ -2,9 +2,9 @@
 
 [English README](README.en.md)
 
-Sorekana（それかな）は、ExaEdgeが開発するApple Silicon搭載Mac向けの日本語入力システム（IME）です。端末内AIが文脈を使ってかな漢字変換し、ローマ字入力の打ち間違いにも対応します。v0.3.1ではCore ML向けに最適化した変換モデルを既定とします。開発者向けOSSプレビューとしてソースコード、CLI、ビルド手順を公開しています。
+Sorekana（それかな）は、ExaEdgeが開発するApple Silicon搭載Mac向けの日本語入力システム（IME）です。端末内AIが文脈を使ってかな漢字変換し、ローマ字入力の打ち間違いにも対応します。v0.3.4ではCore ML向けに最適化した変換モデルを既定とします。開発者向けOSSプレビューとしてソースコード、CLI、ビルド手順を公開しています。
 
-[Macで試す](#インストーラで始める) · [開発者向けのCLIとソースビルド](#開発者向け) · [ロードマップ](ROADMAP.md)
+[Macで試す](#インストーラで始める) · [開発者向けのCLIとソースビルド](#開発者向け) · [個人辞書とMCP](#個人辞書とmcp) · [ロードマップ](ROADMAP.md)
 
 ![Sorekana — Macで動くローカルAI日本語入力](docs/assets/sorekana-github-hero.jpg)
 
@@ -12,9 +12,9 @@ Sorekana（それかな）は、ExaEdgeが開発するApple Silicon搭載Mac向�
 
 ### インストーラで始める
 
-Apple Silicon搭載Mac向けのv0.3.1は、未署名・未公証の開発者向けOSSプレビューです。自己責任でお試しください。
+Apple Silicon搭載Mac向けのv0.3.4は、未署名・未公証の開発者向けOSSプレビューです。自己責任でお試しください。
 
-1. [v0.3.1の試用版とSHA-256](https://github.com/exaedge/sorekana/releases/tag/v0.3.1)のページで `Sorekana-0.3.1-macos-arm64.pkg` をダウンロードし、ダブルクリックしてインストールします。
+1. [v0.3.4の試用版とSHA-256](https://github.com/exaedge/sorekana/releases/tag/v0.3.4)のページで `Sorekana-0.3.4-macos-arm64.pkg` をダウンロードし、ダブルクリックしてインストールします。
 2. 「システム設定」→「キーボード」→「テキスト入力」の「編集」→「＋」を開き、日本語の「それかな」または「Sorekana」を追加します。一覧に表示されなければ、再ログインして確認します。
 
 ダブルクリックして開けなかったら、「システム設定」→「プライバシーとセキュリティ」を開き、画面下部の「セキュリティ」に対象のファイル名が表示されていれば「このまま開く」を押し、確認画面で「開く」を選びます。 [Appleの案内](https://support.apple.com/ja-jp/102445)
@@ -79,6 +79,27 @@ LOCAL_IME_ASSETS="$PWD/.local" "$app/Contents/MacOS/Sorekana" --self-test
 
 署名・公証済みの `Sorekana.app` を `~/Library/Input Methods/` にコピーする。[入力ソースの追加](#インストーラで始める)手順の2を行う。 [Appleの入力ソース設定](https://support.apple.com/ja-jp/guide/mac-help/mchl84525d76/27/mac/27)
 
+### 個人辞書とMCP
+
+個人辞書はJSONファイルから取り込めます。MCPで端末内のエージェントと連携する場合も、初回は登録内容を確認して承認します。
+
+設定の「個人辞書…」から、エージェントが作成した個人辞書をJSONで取り込めます。初回と辞書の全件削除は確認が必要です。以降の自動更新は出所ごとに許可できます。登録した候補、除外、版の復旧は同じ画面から管理できます。
+
+MCPを使う場合は「MCP設定をコピー」で得たローカルstdioの起動構成を、利用中のMCPホストに登録します。エージェントは `get_dictionary_spec` で抽出指示・辞書の仕様を取得し、`validate_dictionary`、`get_import_status`、`preview_import`、`import_dictionary` で検証・取り込みを管理します。
+
+`evaluate_standard_conversion` で標準変換の候補順位を確認でき、専門用語や変換しにくい表記を優先して抽出できます。`validate_dictionary`、`preview_import` で大文字・小文字の表記揺れも確認できます。標準変換の評価は選択中のモデルと通常の辞書候補を使用します。学習履歴・個人辞書・タイプミス補正・文字種の候補行は評価対象外です。最大20項目ずつ、短い読みと目的の表記、任意の直前文脈をローカルで評価します。
+
+[JSON Schema](macos/Resources/AgentDictionarySchema.json) · [合成サンプル](macos/Resources/AgentDictionaryExample.json)
+
+ファイルをCLIで検証・提出する例。初回は設定の個人辞書画面で承認します。
+
+```sh
+sorekana="$HOME/Library/Input Methods/Sorekana.app/Contents/MacOS/Sorekana"
+"$sorekana" dictionary validate ./dictionary.json
+"$sorekana" dictionary import --dry-run ./dictionary.json
+"$sorekana" dictionary import ./dictionary.json
+```
+
 ### 従来GGUFモデルとCLI
 
 従来のGGUFモデルをアプリやCLIで使う場合は、次の手順で追加する。
@@ -119,17 +140,17 @@ python3 tests/run_implicit_commit.py
 python3 tests/run_ja_conversion_cases.py --model kanakanji-edge-33m --output .local/ja-conversion-results.tsv
 ```
 
-## v0.3.1について
+## v0.3.4について
 
-通常変換と学習済み候補を優先し、タイプミス補正を補助候補として扱うようにした。第1候補表示から補正処理を分離し、変換時の待ち時間を短縮した。
+候補の文字サイズを調整でき、JSONやMCPから個人辞書を取り込めます。同じ入力欄で同じ読みを変換するときは、文脈が乏しい場合に限り、直前に選んだ候補を次の1回だけ優先します。「内視鏡で」に続く「だいちょう」のように手掛かりがあれば、通常の変換順位を使います。
 
 公開試用版にはCore MLの変換・判定モデル、拡張辞書、従来GGUFモデルと実行環境を同梱する。既存の設定で従来モデルを指定している場合は設定画面から35Mモデルに切り替えられる。
 
-動作確認はApple Silicon搭載MacのmacOS 27.3で実施。ビルドターゲットはmacOS 15.0。macOS 15での実機検証と、別のMacへの新規インストールは未実施。配布物の詳細は[v0.3.1のRelease](https://github.com/exaedge/sorekana/releases/tag/v0.3.1)を参照。 [動作環境](docs/models.md#requirements)
+動作確認はApple Silicon搭載MacのmacOS 27.3で実施。ビルドターゲットはmacOS 15.0。macOS 15での実機検証と、別のMacへの新規インストールは未実施。配布物の詳細は[v0.3.4のRelease](https://github.com/exaedge/sorekana/releases/tag/v0.3.4)を参照。 [動作環境](docs/models.md#requirements)
 
 ## Sorekana本体のライセンス
 
-Copyright 2026 ExaEdge. 自作のソースコード、ビルドスクリプト、公開文書、合成テストにはApache License 2.0を適用する。公開リポジトリのプレビュー用アイコンには同ライセンスを適用する。公式のアプリアイコン、入力メニュー用アイコン、ExaEdgeロゴは適用対象外。 [LICENSE](LICENSE) · [適用範囲と第三者資材](THIRD_PARTY_NOTICES.md)
+Copyright 2026 ExaEdge. 自作のソースコード、ビルドスクリプト、公開文書、合成テストにはApache License 2.0を適用する。公式のアプリアイコン、入力メニュー用アイコン、ExaEdgeロゴは適用対象外。 [LICENSE](LICENSE) · [適用範囲と第三者資材](THIRD_PARTY_NOTICES.md)
 
 ## モデルと実行環境のライセンス
 

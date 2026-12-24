@@ -197,6 +197,20 @@ struct LocalConversion {
         return words + NativeConversion.dictionaryAdditions(reading: prepared.reading, existing: words)
     }
 
+    // Used by the standalone dictionary MCP process. This bypasses composition,
+    // typo correction and both personalized ranking paths.
+    static func standardCandidates(for reading: String, context: String) throws -> (model: String, candidates: [String]) {
+        let primary = try primaryQueue.sync { try Self.primary(for: reading, context: context) }
+        let extra = try alternativesQueue.sync { try alternatives(for: reading, context: context, after: primary) }
+        var seen: Set<String> = []
+        return (primary.resources?.model ?? defaultModel, ([primary.text] + extra).filter { seen.insert($0).inserted })
+    }
+
+    static func releaseStandardEvaluationResources() {
+        primaryQueue.sync { nativePrimary = nil; worker = nil }
+        alternativesQueue.sync { nativeAlternatives = nil }
+    }
+
     private struct RequestPayload: Encodable {
         let reading: String
         let context: String

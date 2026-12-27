@@ -100,6 +100,51 @@ struct ConversionRequest: Equatable {
     var modelReading: String { String(reading.map(PunctuationPreferences().glyph)) }
     var alternateModelReading: String? { alternateReading.map { String($0.map(PunctuationPreferences().glyph)) } }
 
+    // The tokenizer normalizes fullwidth digits. Match whole runs before restoring
+    // their original spelling: e.g. 01 and 09 must not become 1 and 9, or 0109.
+    func preservingNumbers(in words: [String]) -> [String] {
+        guard localCandidates == nil, reading.contains(where: { NumberWidth.digitValue($0) != nil }) else { return words }
+        let typed = NumberWidth.runs(in: reading)
+        let values = typed.map { $0.compactMap(NumberWidth.digitValue) }
+        return words.compactMap { word in
+            let generated = NumberWidth.runs(in: word)
+            var result = ""
+            var start = word.startIndex
+            var index = 0
+            for run in generated {
+                let separator = word[start..<run.startIndex]
+                result += separator
+                let digits = run.compactMap(NumberWidth.digitValue)
+                // 3がつみっか9じ → 3月3日9時. A day read in kana is not a typed
+                // digit run, even if it happens to match the following hour.
+                if index > 0, separator == "月", word[run.endIndex...].hasPrefix("日"),
+                   let kana = Self.calendarDays[String(digits.map(NumberWidth.halfwidth.format))],
+                   reading[typed[index - 1].endIndex...].hasPrefix("がつ" + kana) {
+                    result += run
+                } else {
+                    guard index < typed.count, digits == values[index] else { return nil }
+                    result += typed[index]
+                    index += 1
+                }
+                start = run.endIndex
+            }
+            guard index == typed.count else { return nil }
+            return result + word[start...]
+        }
+    }
+
+    private static let calendarDays = ["1": "ついたち", "2": "ふつか", "3": "みっか", "4": "よっか", "5": "いつか",
+                                       "6": "むいか", "7": "なのか", "8": "ようか", "9": "ここのか", "10": "とおか",
+                                       "14": "じゅうよっか", "20": "はつか", "24": "にじゅうよっか"]
+
+    // Retain the model's original spelling for manual selection.
+    func initialCandidates(_ candidates: [String], hasPreference: Bool) -> [String] {
+        guard !hasPreference, alternateReading == nil,
+              let first = candidates.first, let lexicon = ReadingLexicon.shared,
+              let preferred = lexicon.preferredCompound(reading: reading, model: first) else { return candidates }
+        return [preferred] + candidates.filter { $0 != preferred }
+    }
+
     func correctionSuggestions() -> [String] {
         guard let typoKeys, let lexicon = ReadingLexicon.shared else { return [] }
         return lexicon.suggestions(for: typoKeys, original: reading, alternate: alternateReading)
@@ -134,6 +179,10 @@ enum NumberWidth: String {
 
     func format(_ digit: UInt32) -> Character {
         Character(Unicode.Scalar((self == .halfwidth ? 0x30 : 0xFF10) + digit)!)
+    }
+
+    static func runs(in text: String) -> [Substring] {
+        text.split { digitValue($0) == nil }
     }
 
     func candidates(for digits: [UInt32]) -> [String] {
@@ -225,6 +274,8 @@ struct Composition {
     }
 
     private var textPrefix = ""
+    // Backspace freezes surviving kana in textPrefix. Keep their spelling for Latin forms.
+    private var editedPrefix: LiteralCandidate?
     private var roman = ""
     private var learnedSecondNReuse: Bool?
     private var manualSecondNReuse: Bool?
@@ -232,6 +283,10 @@ struct Composition {
     private(set) var request: ConversionRequest?
     private(set) var displayedRequest: ConversionRequest?
     private var ordinaryCandidates: [String] = []
+    private var additions: Set<String> = []
+    var supplementalCandidates: Set<String> {
+        additions.union(correctionCandidates).union(alternateCandidates)
+    }
     private var correctionCandidates: Set<String> = []
     private var alternateCandidates: Set<String> = []
     private var characterForms: [LiteralCandidate] = []
@@ -241,7 +296,14 @@ struct Composition {
     private(set) var commitWhenReady = false
     private(set) var deferredLearning: Learning = .none
     private(set) var requestedIndex: Int?
+    static let primaryCandidateCount = 9
     private var pendingMovement = 0
+    private var wrappedPrimary = false
+
+    mutating func consumePrimaryWrap() -> Bool {
+        defer { wrappedPrimary = false }
+        return wrappedPrimary
+    }
     private var choseCandidate = false
     private var explicitlyChoseCandidate = false
     private var temporarilyPromotedCandidate: String?
@@ -370,6 +432,7 @@ struct Composition {
     mutating func append(_ character: Character, learnedReading: (String) -> String? = { _ in nil }) -> Bool {
         guard textPrefix.count + roman.utf8.count + trailingSymbols.count < 512 else { return false }
         if !trailingSymbols.isEmpty {
+            editedPrefix = nil
             textPrefix += readingFromRomaji(finalize: true) + trailingSymbols
             roman = ""
             resetReadingPreference()
@@ -388,6 +451,7 @@ struct Composition {
 
     mutating func appendLiteral(_ text: String) -> Bool {
         guard textPrefix.count + roman.utf8.count + trailingSymbols.count < 512 else { return false }
+        editedPrefix = nil
         textPrefix += readingFromRomaji(finalize: true) + trailingSymbols + text
         roman = ""
         resetReadingPreference()
@@ -413,6 +477,7 @@ struct Composition {
         }
         resetPending()
         guard !isEmpty else { return }
+        let source = latinCandidate
         var text = markedText
         text.removeLast()
         let suffix = text.reversed().prefix { character in
@@ -420,7 +485,29 @@ struct Composition {
         }
         roman = String(suffix.reversed())
         textPrefix = String(text.dropLast(suffix.count))
+        editedPrefix = source.flatMap { spellingAfterDeletion($0) }
         resetReadingPreference()
+    }
+
+    private func spellingAfterDeletion(_ source: LiteralCandidate) -> LiteralCandidate? {
+        guard textPrefix.hasPrefix(source.prefix), textPrefix.count > source.prefix.count else { return nil }
+        let remaining = textPrefix.dropFirst(source.prefix.count)
+        let reuse = manualSecondNReuse ?? learnedSecondNReuse ?? false
+        var keys = source.text
+        // Match the surviving reading to an actual key boundary, including final ん.
+        // The parser consumes at most four keys per syllable.
+        for _ in 0..<4 {
+            guard !keys.isEmpty else { break }
+            let removed = keys.removeLast()
+            let reading = Romaji.readingWithLiteralPrefix(keys, finalize: true, reuseSecondN: reuse).text
+            // The first consonant of a doubled pair only produces っ with lookahead.
+            let doubled = remaining.last == "っ" && keys.last == removed
+                && reading.last == removed && reading.dropLast() == remaining.dropLast()
+            if reading == remaining || doubled {
+                return LiteralCandidate(text: keys, prefix: source.prefix)
+            }
+        }
+        return nil
     }
 
     @discardableResult
@@ -429,16 +516,28 @@ struct Composition {
         let ending = trailingSymbols
         var restored = Composition()
         if active.alternateReading != nil || active.typoKeys != nil {
+            restored.editedPrefix = editedPrefix
             restored.textPrefix = textPrefix
             restored.roman = roman
             restored.learnedSecondNReuse = learnedSecondNReuse
             restored.manualSecondNReuse = manualSecondNReuse
         } else {
             restored.textPrefix = active.prefix + active.reading
+            restored.editedPrefix = active.latin
         }
         restored.trailingSymbols = ending
         self = restored
         return true
+    }
+
+    private var latinCandidate: LiteralCandidate? {
+        if let editedPrefix {
+            return LiteralCandidate(text: editedPrefix.text + roman, prefix: editedPrefix.prefix)
+        }
+        let asciiPrefix = textPrefix.reversed().prefix(while: Self.isASCIILetter)
+        let typedLatin = String(asciiPrefix.reversed()) + roman
+        guard typedLatin.contains(where: Self.isASCIILetter) else { return nil }
+        return LiteralCandidate(text: typedLatin, prefix: String(textPrefix.dropLast(asciiPrefix.count)))
     }
 
     mutating func beginConversion(numberWidth: NumberWidth = .halfwidth, punctuation: PunctuationPreferences = .init(),
@@ -454,23 +553,32 @@ struct Composition {
             request = next
             return next
         }
-        let digits = text.reversed().prefix { NumberWidth.digitValue($0) != nil }
-        if !digits.isEmpty {
+        func isKana(_ character: Character) -> Bool {
+            character.unicodeScalars.allSatisfy {
+                (0x3041...0x3096).contains($0.value) || $0.value == 0x30FC
+            }
+        }
+        // Digits freeze the preceding romaji, but do not end a Japanese conversion.
+        // Do not absorb a decimal, identifier or previous sentence across a separator.
+        let reversed = text.reversed()
+        let ending = reversed.prefix(while: PunctuationPreferences.includes)
+        let mixed = reversed.dropFirst(ending.count).prefix { isKana($0) || NumberWidth.digitValue($0) != nil }
+        let convertTogether = mixed.count + ending.count <= 128 && mixed.contains(where: isKana)
+            && mixed.contains { NumberWidth.digitValue($0) != nil }
+        let digits = reversed.prefix { NumberWidth.digitValue($0) != nil }
+        if !digits.isEmpty && !convertTogether {
             let values = digits.reversed().compactMap(NumberWidth.digitValue)
             let next = ConversionRequest(prefix: String(text.dropLast(digits.count)),
                                          reading: String(digits.reversed()), localCandidates: numberWidth.candidates(for: values))
             request = next
             return next
         }
-        let asciiPrefix = textPrefix.reversed().prefix(while: Self.isASCIILetter)
-        let typedLatin = String(asciiPrefix.reversed()) + roman
-        let latin = typedLatin.contains(where: Self.isASCIILetter)
-            ? LiteralCandidate(text: typedLatin, prefix: String(textPrefix.dropLast(asciiPrefix.count))) : nil
+        let latin = latinCandidate
         let japaneseSuffix = kana.dropFirst(romanReading.literalPrefix.count)
         let mixedLatin = !romanReading.literalPrefix.isEmpty && !japaneseSuffix.isEmpty
             && !japaneseSuffix.contains(where: Self.isASCIILetter)
         let typoKeys = textPrefix.isEmpty && !mixedLatin && Romaji.canCorrect(roman, reading: kana) ? roman : nil
-        if let latin, (kana.contains(where: Self.isASCIILetter) && !mixedLatin) || (roman.isEmpty && !asciiPrefix.isEmpty) {
+        if let latin, (kana.contains(where: Self.isASCIILetter) && !mixedLatin) || (roman.isEmpty && textPrefix.last.map(Self.isASCIILetter) == true) {
             let left = String(String.UnicodeScalarView(((context() ?? "") + latin.prefix).unicodeScalars.suffix(64)))
             var local = ConversionRequest(prefix: latin.prefix, reading: String(text.dropFirst(latin.prefix.count)),
                                           context: left, latin: latin, typoKeys: typoKeys)
@@ -478,10 +586,8 @@ struct Composition {
             request = local
             return local
         }
-        let suffix = text.reversed().prefix { character in
-            PunctuationPreferences.includes(character) || character.unicodeScalars.allSatisfy {
-                (0x3041...0x3096).contains($0.value) || $0.value == 0x30FC
-            }
+        let suffix = convertTogether ? reversed.prefix(ending.count + mixed.count) : reversed.prefix {
+            PunctuationPreferences.includes($0) || isKana($0)
         }
         guard (1...128).contains(suffix.count) else { return nil }
         let prefix = String(text.dropLast(suffix.count))
@@ -555,6 +661,7 @@ struct Composition {
         ranges = layout
         resetPending()
         displayedRequest = nil
+        wrappedPrimary = false
         ordinaryCandidates = []
         correctionCandidates = []
         characterForms = []
@@ -600,7 +707,7 @@ struct Composition {
 
     mutating func finishConversion(_ completed: ConversionRequest, candidates results: [String],
                                    alternateCandidate: String? = nil, initialCorrections: [String] = [],
-                                   temporaryCandidate: String? = nil) -> Bool {
+                                   temporaryCandidate: String? = nil, supplements: Set<String> = []) -> Bool {
         guard request == completed else { return false }
         request = nil
         guard !results.isEmpty || ranges != nil else {
@@ -609,6 +716,7 @@ struct Composition {
         }
         displayedRequest = completed
         hasConversionResult = !results.isEmpty
+        additions = supplements
         alternateCandidates = Set(alternateCandidate.map { [$0] } ?? [])
         var seen: Set<String> = []
         let defaults = completed.localCandidates == nil ? [completed.reading, Self.katakana(completed.reading)] : []
@@ -616,10 +724,10 @@ struct Composition {
         let activePart = ranges.map { $0.parts[$0.active] }
         let chosen = activePart?.chosen
         temporarilyPromotedCandidate = activePart?.temporarilyPromoted == true ? chosen : temporaryCandidate
-        var converted = results
+        var converted = completed.preservingNumbers(in: results)
         if completed.localCandidates == nil, completed.reading.contains(where: PunctuationPreferences.includes),
-           let first = results.first {
-            converted = results.map { Self.applyingPunctuation(completed.punctuation, to: $0, reading: completed.reading) }
+           let first = converted.first {
+            converted = converted.map { Self.applyingPunctuation(completed.punctuation, to: $0, reading: completed.reading) }
             let forms = PunctuationStyle.allCases.map { style in
                 Self.applyingPunctuation(.init(period: style, comma: style), to: first, reading: completed.reading)
             }
@@ -636,7 +744,7 @@ struct Composition {
             choseCandidate = activePart?.learnedChoice != nil
             explicitlyChoseCandidate = activePart?.explicitlyChosen == true
         }
-        _ = moveCandidate(by: pendingMovement % candidates.count)
+        _ = moveCandidate(by: pendingMovement)
         pendingMovement = 0
         return true
     }
@@ -677,14 +785,19 @@ struct Composition {
         return true
     }
 
-    mutating func addAlternatives(_ results: [String], for completed: ConversionRequest, alternate: [String] = []) -> Bool {
+    mutating func addAlternatives(_ results: [String], for completed: ConversionRequest, alternate: [String] = [],
+                                  dictionary: Set<String> = []) -> Bool {
         guard displayedRequest == completed else { return false }
         var seen = Set(ordinaryCandidates)
         let converted = completed.reading.contains(where: PunctuationPreferences.includes)
             ? results.map { Self.applyingPunctuation(completed.punctuation, to: $0, reading: completed.reading) } : results
-        let newCandidates = converted.filter { seen.insert($0).inserted }
+        let newCandidates = completed.preservingNumbers(in: converted).filter { seen.insert($0).inserted }
+        if !dictionary.isEmpty {
+            let entries = zip(results, converted).compactMap { dictionary.contains($0) ? $1 : nil }
+            additions.formUnion(completed.preservingNumbers(in: entries))
+        }
         ordinaryCandidates.append(contentsOf: newCandidates)
-        let alternateNew = alternate.filter { seen.insert($0).inserted }
+        let alternateNew = completed.preservingNumbers(in: alternate).filter { seen.insert($0).inserted }
         alternateCandidates.formUnion(alternateNew)
         ordinaryCandidates.append(contentsOf: alternateNew)
         return !newCandidates.isEmpty || !alternateNew.isEmpty
@@ -693,7 +806,7 @@ struct Composition {
     mutating func addCorrections(_ results: [String], for completed: ConversionRequest, limit: Int? = nil) -> Bool {
         guard displayedRequest == completed else { return false }
         var seen = Set(ordinaryCandidates)
-        let unique = results.filter { seen.insert($0).inserted }
+        let unique = completed.preservingNumbers(in: results).filter { seen.insert($0).inserted }
         let newCandidates = limit.map { Array(unique.prefix(max(0, $0 - correctionCandidates.count))) } ?? unique
         correctionCandidates.formUnion(newCandidates)
         ordinaryCandidates.append(contentsOf: newCandidates)
@@ -745,8 +858,15 @@ struct Composition {
 
     mutating func moveCandidate(by offset: Int) -> String? {
         guard !candidates.isEmpty else { return nil }
-        let next = (selection + offset + candidates.count) % candidates.count
-        if !showingCharacterForms, next != selection {
+        // Ranked order and the sorted side columns use different indices.
+        // Moving past the ranked list opens the panel without selecting a side hit.
+        let primary = !showingCharacterForms && candidates.count > Self.primaryCandidateCount
+            && selection < Self.primaryCandidateCount
+        let size = primary ? Self.primaryCandidateCount : candidates.count
+        let destination = selection + offset
+        wrappedPrimary = primary && !(0..<size).contains(destination)
+        let next = (destination % size + size) % size
+        if !showingCharacterForms, next != selection || wrappedPrimary {
             choseCandidate = true
             explicitlyChoseCandidate = true
         }
@@ -762,6 +882,12 @@ struct Composition {
 
     mutating func cancel() {
         self = Composition()
+    }
+}
+
+private extension Character {
+    var isIdeograph: Bool {
+        unicodeScalars.allSatisfy { $0.properties.isIdeographic }
     }
 }
 
@@ -826,6 +952,84 @@ final class ReadingLexicon {
         guard sqlite3_prepare_v2(connection, "SELECT candidates FROM words WHERE reading = ?", -1, &statement, nil) == SQLITE_OK else { return [] }
         defer { sqlite3_finalize(statement) }
         return readings.flatMap { lookup($0, using: statement) }
+    }
+
+    // Align a single replacement against the original reading. A particle
+    // in the surface alone is insufficient: it may also occur inside a word.
+    func preferredCompound(reading: String, model: String) -> String? {
+        guard (5...64).contains(reading.count), model.count <= 64,
+              model.unicodeScalars.contains(where: { $0.properties.isIdeographic }) else { return nil }
+        let input = Array(reading)
+        let output = Array(model)
+        let particles = "をはがのにでともへ"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(connection, "SELECT candidates FROM words WHERE reading = ?", -1, &statement, nil) == SQLITE_OK else { return nil }
+        defer { sqlite3_finalize(statement) }
+        var cache: [String: [String]] = [:]
+        func words(_ key: String) -> [String] {
+            if let found = cache[key] { return found }
+            let found = lookup(key, using: statement)
+            cache[key] = found
+            return found
+        }
+
+        func replacement(at start: Int, offset: Int) -> String? {
+            let head = output[start...].prefix { !particles.contains($0) }
+            guard head.count <= 14, head.contains(where: { $0.isIdeograph }),
+                  head.allSatisfy({ $0.isIdeograph || ("ぁ"..."ゖ").contains($0) }) else { return nil }
+            let rest = output[(start + head.count)...]
+            let boundary = rest.prefix { ("ぁ"..."ゖ").contains($0) }
+            let limit = min(offset + 14, input.count)
+            var result: String?
+            for stop in (offset + 5)...limit {
+                guard rest.isEmpty ? stop == input.count : input[stop...].starts(with: boundary) else { continue }
+                let key = String(input[offset..<stop])
+                let matches = words(key)
+                guard matches.count == 1, let word = matches.first,
+                      Self.supportsCompound(word, reading: key, original: head) else { continue }
+                // Two plausible alignments, or an already correct spelling.
+                guard result == nil, !word.elementsEqual(head) else { return nil }
+                result = String(output[..<start]) + word + rest
+            }
+            return result
+        }
+
+        // Advance past literal kana or a dictionary-confirmed prefix. Stop
+        // rather than guessing the alignment of an unknown name or verb.
+        var start = 0
+        var offset = 0
+        while start < output.count && offset + 5 <= input.count {
+            if let result = replacement(at: start, offset: offset) {
+                return result
+            }
+            if output[start] == input[offset] {
+                start += 1
+                offset += 1
+            } else {
+                let run = output[start...].prefix { $0.isIdeograph }
+                guard !run.isEmpty, start + run.count < output.count else { break }
+                let anchor = output[start + run.count]
+                let ends = (offset...min(offset + 14, input.count - 1)).filter {
+                    input[$0] == anchor && $0 > offset && words(String(input[offset..<$0])).contains(String(run))
+                }
+                guard ends.count == 1, let next = ends.first else { break }
+                start += run.count
+                offset = next
+            }
+        }
+        return nil
+    }
+
+    private static func supportsCompound(_ word: String, reading: String, original: ArraySlice<Character>) -> Bool {
+        let loan = word.prefix { ("ァ"..."ヺ").contains($0) || $0 == "ー" }
+        let ending = word.dropFirst(loan.count)
+        guard !ending.isEmpty, ending.allSatisfy({ $0.isIdeograph }) else { return false }
+        if !loan.isEmpty {
+            return loan.count >= 3 && Composition.katakana(reading).hasPrefix(loan)
+        }
+        // Preserve meaningful endings such as 済 even when the dictionary
+        // contains only the full compound ending in 性.
+        return word.count >= 3 && word.suffix(2).elementsEqual(original.suffix(2))
     }
 
     func conversionAdditions(reading: String, existing: [String]) -> [String] {

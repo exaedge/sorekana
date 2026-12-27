@@ -157,12 +157,18 @@ struct LocalConversion {
 
     // User input travels through anonymous pipes. The process's diagnostics are discarded.
     static func alternatives(for reading: String, context: String = "", after primary: PrimaryResult) throws -> [String] {
+        try groupedAlternatives(for: reading, context: context, after: primary).words
+    }
+
+    static func groupedAlternatives(for reading: String, context: String, after primary: PrimaryResult) throws
+        -> (words: [String], dictionary: Set<String>) {
         if let prepared = primary.native {
             let engine = try nativeEngine(alternatives: true)
             let generated = try engine.candidates(prepared, width: 10)
             var seen = Set<String>()
             let words = ([primary.text] + generated).filter { seen.insert($0).inserted }
-            return words + NativeConversion.dictionaryAdditions(reading: prepared.reading, existing: words)
+            let additions = NativeConversion.dictionaryAdditions(reading: prepared.reading, existing: words)
+            return (words + additions, Set(additions))
         }
         nativeAlternatives = nil
         guard let resources = primary.resources else { throw ConversionError.unavailable }
@@ -187,7 +193,7 @@ struct LocalConversion {
         guard candidates.allSatisfy({ !$0.contains(where: \.isNewline) }) else {
             throw ConversionError.invalidCandidate
         }
-        return candidates
+        return (candidates, [])
     }
 
     static func alternateAlternatives(after primary: PrimaryResult) throws -> [String] {

@@ -75,6 +75,11 @@
 "reports.export_failed" = "Couldn’t export reports.";
 
 "candidates.title" = "Conversion Candidates";
+"candidates.conversion" = "Conversion";
+"candidates.supplement" = "Suggestions";
+"candidates.primary" = "Suggested";
+"candidates.script" = "Katakana / Latin";
+"candidates.collapse" = "Show Less";
 "candidates.expand" = "Show More";
 "candidates.back_to_conversion" = "Back to Candidates (←)";
 "candidates.character_forms" = "Character Forms";

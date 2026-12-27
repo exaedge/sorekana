@@ -75,6 +75,11 @@
 "reports.export_failed" = "報告を書き出せませんでした。";
 
 "candidates.title" = "変換候補";
+"candidates.conversion" = "変換";
+"candidates.supplement" = "補完・補正";
+"candidates.primary" = "提案候補";
+"candidates.script" = "カタカナ・英字";
+"candidates.collapse" = "閉じる";
 "candidates.expand" = "さらに表示";
 "candidates.back_to_conversion" = "変換候補に戻る（←）";
 "candidates.character_forms" = "文字種";

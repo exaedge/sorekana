@@ -2,7 +2,7 @@
 
 [日本語 README](README.md)
 
-Sorekana is a Japanese input method (IME) for Apple Silicon Macs, developed by ExaEdge. Its on-device AI uses context for kana-to-kanji conversion and can help correct romaji typing mistakes. Version 0.3.4 defaults to a conversion model optimized for Core ML. The open-source developer preview includes source code, a CLI, and build instructions.
+Sorekana is a Japanese input method (IME) for Apple Silicon Macs, developed by ExaEdge. Its on-device AI uses context for kana-to-kanji conversion and can help correct romaji typing mistakes. Sorekana defaults to a conversion model optimized for Core ML. The open-source developer preview includes source code, a CLI, and build instructions.
 
 [Try it on your Mac](#install-from-a-package) · [CLI and source builds](#for-developers) · [Personal dictionaries and MCP](#personal-dictionaries-and-mcp) · [Roadmap (Japanese)](ROADMAP.md)
 
@@ -12,20 +12,21 @@ Sorekana is a Japanese input method (IME) for Apple Silicon Macs, developed by E
 
 ### Install from a package
 
-Version 0.3.4 for Apple Silicon Macs is an unsigned, unnotarized open-source developer preview. Try it at your own risk.
+Version 0.3.8 for Apple Silicon Macs is an unsigned, unnotarized open-source developer preview. Try it at your own risk.
 
-1. Download `Sorekana-0.3.4-macos-arm64.pkg` from the [v0.3.4 preview and SHA-256](https://github.com/exaedge/sorekana/releases/tag/v0.3.4) page and double-click to install.
+1. Download `Sorekana-0.3.8-macos-arm64.pkg` from the [v0.3.8 preview and SHA-256](https://github.com/exaedge/sorekana/releases/tag/v0.3.8) page and double-click to install.
 2. Open System Settings → Keyboard → Text Input → Edit → + and add Sorekana or それかな under Japanese. If it is missing from the list, log out and back in, then check again.
 
 If double-clicking does not open it, go to System Settings → Privacy & Security and scroll down to Security. If the file is listed there, click Open Anyway and confirm by choosing Open. [Apple’s instructions](https://support.apple.com/en-us/102445)
 
 ### Features
 
-<img src="docs/assets/candidate-panel-expanded.png" width="224" alt="Expanded two-column candidate list (synthetic example)">
+<img src="docs/assets/candidate-panel-expanded.png" width="608" alt="Suggested candidates alongside Katakana / Latin, Conversion and Suggestions (synthetic input)">
 
 - A 35M-parameter kana-to-kanji conversion model optimized for Core ML performs context-aware conversion on-device.
-- Press Space to see the first conversion, then press it again to open the candidate list. The regular view shows up to nine candidates in one column. Use Show More to expand to two columns. Number keys select candidates, and Shift+Up or Shift+Down moves between groups. Individual candidates are highlighted in both views.
-- Choose “Character Forms (→)” in the candidate list for alternatives including hiragana, katakana, and half-width or full-width Latin letters. Use Shift+Left or Shift+Right during conversion to adjust the conversion range.
+- Press Space to convert, then Space again to see up to nine ranked candidates. Choose Show More to keep the original list in view and open three columns alongside it: Katakana / Latin, Conversion, and Suggestions.
+- Selection starts at the top of the first nonempty category. Space advances through the column and then to the top of the next one. Number keys select from the active column. Shift+Up or Shift+Down moves between groups.
+- Choose Character Forms (→) for hiragana, katakana, and half-width or full-width Latin letters. Shift+Left and Shift+Right adjust the conversion range.
 - The bundled dictionary adds homophones and generates correction candidates for romaji typing mistakes. Standard and learned candidates take priority. On-device AI ranks correction suggestions, which are appended to the candidate list.
 - Sorekana can use context across line breaks when appropriate. Candidate learning prioritizes matches in the preceding eight characters and can fall back to a unique match in the last three characters of the same line. Learning also covers confirmed segments and selected candidates committed when you start typing the next characters. Learning history stays on your Mac, and you can delete individual entries from “Learning History…”.
 - If you enable missing-candidate prompts, cancel the same conversion with Esc twice in quick succession at the same position and in the same context within a field. The third conversion opens the candidate list with a report button. Reports are saved as local drafts that you can edit, export as JSONL, and delete in bulk after export.
@@ -140,13 +141,13 @@ python3 tests/run_implicit_commit.py
 python3 tests/run_ja_conversion_cases.py --model kanakanji-edge-33m --output .local/ja-conversion-results.tsv
 ```
 
-## About v0.3.4
+## About v0.3.8
 
-You can adjust candidate text size and import personal dictionaries via JSON or MCP. When context is sparse, a candidate you explicitly select gets priority once for the same reading in the same field. Context such as a medical or accounting phrase takes precedence over this temporary choice.
+You can now browse alternatives by category while keeping the ranked list visible.
 
 The public preview includes the Core ML conversion and decision models, extended dictionary, legacy GGUF model and its runtime. Existing installations with a legacy model selected can switch to the 35M model in Settings.
 
-Tested on macOS 27.3 on an Apple Silicon Mac. The input source build targets macOS 15.0. Testing on macOS 15 and a fresh installation on another Mac are pending. See the [v0.3.4 release](https://github.com/exaedge/sorekana/releases/tag/v0.3.4) for package details. [Requirements](docs/models.md#requirements)
+Tested on macOS 27.3 on an Apple Silicon Mac. The input source build targets macOS 15.0. Testing on macOS 15 and a fresh installation on another Mac are pending. See the [v0.3.8 release](https://github.com/exaedge/sorekana/releases/tag/v0.3.8) for package details. [Requirements](docs/models.md#requirements)
 
 ## Sorekana license
 

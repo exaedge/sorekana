@@ -8,7 +8,6 @@ and settings are read from an empty temporary directory.
 
 import os
 from pathlib import Path
-import re
 import subprocess
 import tempfile
 
@@ -36,10 +35,8 @@ def controller_for_test(source):
     source = replace_once(source, "let client = client() else { clear(); return }",
                           "let client = probe ?? client() else { clear(); return }")
     source = replace_once(source, "candidate: LocalConversion.PrimaryResult?", "candidate: String?")
-    source, count = re.subn(r"let alternatives = \(try\? LocalConversion\.alternatives\([^\n]+\)\) \?\? \[\]",
-                            "let alternatives = [candidate]", source)
-    if count != 1:
-        raise ValueError("Could not replace the model alternatives call")
+    source = replace_once(source, "let alternatives = (try? LocalConversion.groupedAlternatives(for: request.modelReading, context: request.context, after: candidate)) ?? (words: [], dictionary: Set<String>())",
+                          "let alternatives = (words: [candidate], dictionary: Set<String>())")
     source = replace_once(source, "let alternateCandidates = (try? LocalConversion.alternateAlternatives(after: candidate)) ?? []",
                           "let alternateCandidates: [String] = []")
     return source

@@ -10,7 +10,16 @@ final class LocalIMEController: IMKInputController {
     private var queued: ConversionRequest?
     private var candidateWindow: CandidatePanel?
     private var candidateListExpanded = false
-    private var expandedCandidatesRequest: UUID?
+    private var expandedCandidatesRequest: UUID? {
+        didSet {
+            if expandedCandidatesRequest != oldValue {
+                columnSelections.removeAll()
+                focusedColumn = nil
+            }
+        }
+    }
+    private var focusedColumn: Int?
+    private var columnSelections: [Int: Int] = [:]
     private var candidatePalette = CandidatePalette(settings: [:])
     // IMK gives each input session its own controller. Client identifiers can change within that session.
     private var reportPrompt = CandidateReportPrompt()
@@ -141,10 +150,15 @@ final class LocalIMEController: IMKInputController {
             let previous = keyCode == kVK_UpArrow || key.shifted
             if key.shifted, keyCode != kVK_Tab, candidateListExpanded,
                let request = composition.displayedRequest {
+                let opening = !composition.showingCharacterForms && expandedCandidatesRequest != request.id
+                if opening { openCategories(in: client) }
                 let layout = candidateLayout
-                let next = layout.nextGroup(from: composition.selection, direction: keyCode == kVK_UpArrow ? -1 : 1)
-                if next >= CandidateListLayout.groupSize { expandedCandidatesRequest = request.id }
-                if next != composition.selection, composition.selectCandidate(at: next) {
+                let next = opening ? composition.selection :
+                    layout.nextGroup(from: composition.selection, direction: keyCode == kVK_UpArrow ? -1 : 1)
+                if !opening, layout.expanded, layout.active == 0, keyCode != kVK_UpArrow {
+                    focusedColumn = layout.adjacentColumnIndex(1)
+                }
+                if opening || (next != composition.selection && composition.selectCandidate(at: next)) {
                     mark(in: client)
                     refreshCandidateWindow(in: client)
                 }
@@ -161,6 +175,23 @@ final class LocalIMEController: IMKInputController {
                     queueRangeConversion(request, in: client)
                 }
                 return true
+            }
+            if candidateListExpanded, expandedCandidatesRequest == composition.displayedRequest?.id, candidateLayout.expanded {
+                let direction = candidateWindow?.expandsLeft == true ? -offset : offset
+                let layout = candidateLayout
+                if let column = layout.adjacentColumnIndex(direction),
+                   composition.selectCandidate(at: layout.groups[column][layout.cursors[column]]) {
+                    focusedColumn = column
+                    mark(in: client)
+                    refreshCandidateWindow(in: client)
+                    return true
+                }
+                if direction < 0 {
+                    expandedCandidatesRequest = nil
+                    mark(in: client)
+                    refreshCandidateWindow(in: client)
+                    return true
+                }
             }
             if composition.hasConversionRanges {
                 if offset < 0, setCharacterForms(false, in: client) { return true }
@@ -215,7 +246,7 @@ final class LocalIMEController: IMKInputController {
 
         if (composition.candidate != nil || composition.request != nil), !key.shifted,
            let digit = Self.candidateIndex(for: character) {
-            let index = digit < 0 ? digit : candidateLayout.shortcut(digit, selection: composition.selection)
+            let index = digit < 0 ? digit : candidateLayout.shortcut(digit)
             if index >= 0, composition.deferCommit(at: index, learning: .selected) { return true }
             if index >= 0, composition.selectCandidate(at: index) {
                 commit(to: client, learning: .selected)
@@ -447,7 +478,14 @@ final class LocalIMEController: IMKInputController {
             candidateListExpanded = true
             return true
         }
-        guard composition.moveCandidate(by: offset) != nil else { return false }
+        let layout = candidateLayout
+        if candidateListExpanded, expandedCandidatesRequest == composition.displayedRequest?.id, layout.expanded {
+            let next = layout.step(by: offset)
+            guard composition.selectCandidate(at: next.index) else { return false }
+            focusedColumn = next.column
+        } else {
+            guard composition.moveCandidate(by: offset) != nil else { return false }
+        }
         candidateListExpanded = true
         mark(in: client)
         refreshCandidateWindow(in: client)
@@ -456,13 +494,29 @@ final class LocalIMEController: IMKInputController {
 
     private var candidateLayout: CandidateListLayout {
         let expanded = composition.displayedRequest.map { $0.id == expandedCandidatesRequest } ?? false
-        return CandidateListLayout(count: composition.candidates.count,
-                                   expanded: (!composition.showingCharacterForms && expanded) || composition.selection >= CandidateListLayout.groupSize)
+        return CandidateListLayout(candidates: composition.candidates, selection: composition.selection,
+                                   expanded: expanded || composition.selection >= CandidateListLayout.groupSize,
+                                   supplements: composition.supplementalCandidates,
+                                   remembered: expanded ? columnSelections : [:], forms: composition.showingCharacterForms,
+                                   preferredColumn: expanded ? focusedColumn : nil)
+    }
+
+    private func openCategories(in client: IMKTextInput) {
+        expandedCandidatesRequest = composition.displayedRequest?.id
+        let layout = candidateLayout
+        guard layout.expanded, layout.active == 0, let column = layout.adjacentColumnIndex(1),
+              let first = layout.groups[column].first else { return }
+        columnSelections[0] = composition.selection
+        focusedColumn = column
+        if composition.selectCandidate(at: first) { mark(in: client) }
     }
 
     private func refreshCandidateWindow(in client: IMKTextInput) {
         guard !allMarkedTextSelected, candidateListExpanded, composition.displayedRequest != nil else { return }
-        if !composition.showingCharacterForms, composition.selection >= CandidateListLayout.groupSize {
+        let wrapped = composition.consumePrimaryWrap()
+        if wrapped {
+            openCategories(in: client)
+        } else if !composition.showingCharacterForms, composition.selection >= CandidateListLayout.groupSize {
             expandedCandidatesRequest = composition.displayedRequest?.id
         }
         if candidateWindow == nil {
@@ -474,7 +528,14 @@ final class LocalIMEController: IMKInputController {
             }
             candidateWindow?.onExpand = { [weak self] in
                 guard let self, let client = self.client() else { return }
-                self.expandedCandidatesRequest = self.composition.displayedRequest?.id
+                if self.candidateLayout.expanded {
+                    let original = self.columnSelections[0] ?? 0
+                    if self.composition.selection != original { _ = self.composition.selectCandidate(at: original) }
+                    self.expandedCandidatesRequest = nil
+                    self.mark(in: client)
+                } else {
+                    self.openCategories(in: client)
+                }
                 self.refreshCandidateWindow(in: client)
             }
             candidateWindow?.onForms = { [weak self] in
@@ -515,10 +576,15 @@ final class LocalIMEController: IMKInputController {
         let caption = composition.activeConversionSegment.map { segment in
             String.localizedStringWithFormat(InterfaceLanguage.current.text("candidates.segment"), segment.number, segment.count, segment.reading)
         }
+        let layout = candidateLayout
+        if layout.expanded {
+            focusedColumn = layout.active
+            columnSelections[layout.active] = composition.selection
+        }
         candidateWindow?.show(composition.candidates, selection: composition.selection, near: anchor,
-                              expanded: candidateLayout.columns == 2, palette: candidatePalette, action: action,
+                              expanded: layout.expanded, palette: candidatePalette, action: action,
                               caption: caption, report: report, reportEnabled: reportState == .available,
-                              includesKatakanaWidths: composition.showingCharacterForms)
+                              includesKatakanaWidths: composition.showingCharacterForms, presentation: layout)
     }
 
     private func beginReportAttempt(_ request: ConversionRequest, in client: IMKTextInput) {
@@ -616,14 +682,15 @@ final class LocalIMEController: IMKInputController {
             let ranking = candidate.map { CandidateHistory.rankedConversion(for: request, primary: $0.text) }
             let dictionary = AgentDictionaryStore.rank(reading: request.reading, context: request.context,
                                                        ordinary: ranking?.candidates ?? [], learned: ranking?.hasLearnedPreference ?? false)
-            var ranked = dictionary.candidates
+            var ranked = request.initialCandidates(dictionary.candidates, hasPreference: dictionary.hasPreference)
+            let supplements = Set(ranked).subtracting(ranking?.candidates ?? [])
             let alternate = result?.alternate.flatMap { ranked.contains($0) ? nil : $0 }
             if let alternate {
                 ranked.insert(alternate, at: 1)
             }
             DispatchQueue.main.async { [weak self, ranked] in
                 self?.primaryFinished(request, candidate: candidate, ranked: ranked, alternate: alternate,
-                                      hasLearnedPreference: dictionary.hasPreference)
+                                      hasLearnedPreference: dictionary.hasPreference, supplements: supplements)
             }
         }
     }
@@ -651,7 +718,7 @@ final class LocalIMEController: IMKInputController {
     }
 
     private func primaryFinished(_ request: ConversionRequest, candidate: LocalConversion.PrimaryResult?, ranked: [String],
-                                 alternate: String?, hasLearnedPreference: Bool = false) {
+                                 alternate: String?, hasLearnedPreference: Bool = false, supplements: Set<String> = []) {
         running = false
         defer { startQueuedConversion() }
         guard composition.request == request else { return }
@@ -662,7 +729,7 @@ final class LocalIMEController: IMKInputController {
         let hasLearnedPreference = hasLearnedPreference || promoted != nil
         guard composition.finishConversion(request, candidates: ranked,
                                            alternateCandidate: alternate == promoted ? nil : alternate,
-                                           temporaryCandidate: promoted) else { return }
+                                           temporaryCandidate: promoted, supplements: supplements) else { return }
         let waitForNumber = composition.requestedIndex.map { !composition.candidates.indices.contains($0) } ?? false
         if composition.commitWhenReady, candidate == nil || !waitForNumber {
             let learning = composition.deferredLearning
@@ -679,7 +746,7 @@ final class LocalIMEController: IMKInputController {
             }
             LocalConversion.alternativesQueue.async { [weak self] in
                 guard DispatchQueue.main.sync(execute: { self?.composition.displayedRequest == request }) else { return }
-                let alternatives = (try? LocalConversion.alternatives(for: request.modelReading, context: request.context, after: candidate)) ?? []
+                let alternatives = (try? LocalConversion.groupedAlternatives(for: request.modelReading, context: request.context, after: candidate)) ?? (words: [], dictionary: Set<String>())
                 let alternateCandidates = (try? LocalConversion.alternateAlternatives(after: candidate)) ?? []
                 guard DispatchQueue.main.sync(execute: { self?.composition.displayedRequest == request }) else { return }
                 let pool = request.correctionPool(excluding: ranked)
@@ -690,7 +757,8 @@ final class LocalIMEController: IMKInputController {
                 let corrections = preferred + request.correctionSuggestions() + pool.candidates
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.composition.displayedRequest == request else { return }
-                    let ordinaryChanged = self.composition.addAlternatives(alternatives, for: request, alternate: alternateCandidates)
+                    let ordinaryChanged = self.composition.addAlternatives(alternatives.words, for: request, alternate: alternateCandidates,
+                                                                           dictionary: alternatives.dictionary)
                     let correctionsChanged = self.composition.addCorrections(corrections, for: request, limit: 30)
                     if self.composition.requestedIndex != nil {
                         guard let client = self.client() else { self.clear(); return }
@@ -814,21 +882,239 @@ private func runReportPromptSelfTest() -> Bool {
     return !prompt.present(third, now: 65) && !prompt.visible
 }
 
-private func runSelfTest() -> Bool {
-    let compact = CandidateListLayout(count: 22, expanded: false)
-    let expanded = CandidateListLayout(count: 22, expanded: true)
-    guard compact.columns == 1, compact.rows == 9, compact.canExpand,
-          expanded.columns == 2, expanded.rows == 13, !expanded.canExpand,
-          expanded.index(row: 0, column: 1) == 9,
-          expanded.index(row: 9, column: 0) == 18,
-          expanded.index(row: 9, column: 1) == nil,
-          expanded.shortcut(2, selection: 10) == 11,
-          expanded.nextGroup(from: 8, direction: 1) == 17,
-          expanded.nextGroup(from: 17, direction: 1) == 21 else { return false }
-    for index in 0..<expanded.count {
-        let position = expanded.position(of: index)
-        guard expanded.index(row: position.row, column: position.column) == index else { return false }
+private func testEditedLatinCandidates() -> Bool {
+    // Synthetic spellings exercise different key sequences for the same kana.
+    for (keys, ending) in [("shokikouho", "ho"), ("syokikouho", "ho"), ("shokikou", "u"),
+                           ("kanji", "ji"), ("kitte", "te"), ("vpnkitta", "ta")] {
+        var input = Composition()
+        for key in keys { guard input.append(key) else { return false } }
+        let original = input.markedText
+        guard let first = input.beginConversion(),
+              input.finishConversion(first, candidates: ["例"]) else { return false }
+        input.backspace()
+        guard input.markedText == String(original.dropLast(1)) else { return false }
+        for key in ending { guard input.append(key) else { return false } }
+        guard let retry = input.beginConversion(), retry.reading == first.reading,
+              retry.latin?.text == keys, retry.latin?.prefix == "",
+              input.finishConversion(retry, candidates: ["例"]),
+              input.selectCandidate(keys), input.commit() == keys else {
+            return false
+        }
     }
+    var edited = Composition()
+    guard edited.appendLiteral("123") else { return false }
+    for key in "kanako" { guard edited.append(key) else { return false } }
+    guard let first = edited.beginConversion(), edited.finishConversion(first, candidates: ["123例"]),
+          edited.cancelConversion() else { return false }
+    edited.backspace()
+    edited.backspace()
+    for key in "ki" { guard edited.append(key) else { return false } }
+    guard let retry = edited.beginConversion(), retry.prefix.isEmpty, retry.reading == "123かき",
+          retry.latin == LiteralCandidate(text: "kaki", prefix: "123"),
+          edited.finishConversion(retry, candidates: ["123柿"]), edited.setCharacterForms(true),
+          edited.selectCandidate("KAKI"), edited.commit() == "123KAKI" else { return false }
+    return true
+}
+
+private func testExpandedScriptColumn() -> Bool {
+    for target in ["カイギメイ", "kaigimei"] {
+        var input = Composition()
+        for key in "kaigimei" { guard input.append(key) else { return false } }
+        guard let first = input.beginConversion(), input.finishConversion(first, candidates: ["会議名"]) else { return false }
+        input.backspace()
+        guard input.append("i"), let retry = input.beginConversion(),
+              input.finishConversion(retry, candidates: ["会議名"]),
+              input.addAlternatives((1...7).map { "例\($0)" }, for: retry) else { return false }
+        let words = input.candidates
+        let layout = CandidateListLayout(candidates: words, selection: 0, expanded: true)
+        guard let index = words.firstIndex(of: target), index < 9,
+              layout.groups[1].contains(index) else {
+            print("Missing primary script candidate in expanded column")
+            return false
+        }
+        guard layout.active == 0, layout.groups[1].count == 2,
+              layout.index(row: index + 1, column: 0) == index,
+              let column = layout.adjacentColumnIndex(1), column == 1,
+              let script = layout.adjacentColumn(1), input.selectCandidate(at: script) else { return false }
+        let side = CandidateListLayout(candidates: words, selection: script, expanded: true, preferredColumn: column)
+        guard side.active == 1, side.position(of: script).column == 1,
+              side.index(row: 1, column: 1) == script,
+              side.adjacentColumn(-1) == 0, side.step(by: 1).index == side.shortcut(1),
+              let row = side.groups[1].firstIndex(of: index),
+              input.selectCandidate(at: side.shortcut(row)), input.commit() == target else { return false }
+    }
+    return true
+}
+
+private func testRankedCandidateWrap() -> Bool {
+    // Synthetic ranking: the tenth hit sorts seventh in the script column.
+    let results = ["ミシン", "みしん", "misinn", "MISINN", "Misinn", "ミキサー", "ミサイル", "ミドリ", "ミニ",
+                   "ミゾ", "ミルク", "ミヤ", "ミホ"]
+    for deferred in [false, true] {
+        var input = Composition()
+        for key in "misinn" { guard input.append(key) else { return false } }
+        guard let request = input.beginConversion() else { return false }
+        if deferred {
+            for _ in 1...9 { guard input.deferMovement(by: 1) else { return false } }
+        }
+        guard input.finishConversion(request, candidates: results) else { return false }
+        if !deferred {
+            for expected in results[1...8] {
+                guard input.moveCandidate(by: 1) == expected else { return false }
+            }
+            _ = input.moveCandidate(by: 1)
+        }
+        guard input.selection == 0, input.consumePrimaryWrap(), !input.consumePrimaryWrap() else { return false }
+        let layout = CandidateListLayout(candidates: input.candidates, selection: input.selection, expanded: true)
+        guard layout.active == 0, layout.index(row: 7, column: 1) == 9,
+              layout.step(by: 1).index == 1,
+              let first = layout.adjacentColumn(1), first != 9, input.selectCandidate(at: first),
+              input.commit() == results[first] else { return false }
+    }
+    return true
+}
+
+private func testNumericReadings() -> Bool {
+    // Exercise the same literal-digit and romaji paths as printable key events.
+    for (keys, prefix, reading, result, expected) in [
+        ("1gatsu9ka", "", "1がつ9か", "1月9日", "1月9日"),
+        ("2026nenn1gatu9niti", "", "2026ねん1がつ9にち", "2026年1月9日", "2026年1月9日"),
+        ("1gatu9kanikaigi", "", "1がつ9かにかいぎ", "1月9日に会議", "1月9日に会議"),
+        ("１gatu０９niti", "", "１がつ０９にち", "1月09日", "１月０９日"),
+        ("09ji05funn", "", "09じ05ふん", "09時05分", "09時05分"),
+        ("3mann5sennenn", "", "3まん5せんえん", "3万5千円", "3万5千円"),
+        ("dai2kai", "", "だい2かい", "第2回", "第2回"),
+        ("1gatu9", "", "1がつ9", "1月9", "1月9"),
+        ("ABC1gatu9ka", "ABC", "1がつ9か", "1月9日", "ABC1月9日"),
+        ("1gatu9ka.", "", "1がつ9か。", "1月9日", "1月9日。"),
+        ("1.5jikann", "1。", "5じかん", "5時間", "1。5時間"),
+        ("3gatumikka", "", "3がつみっか", "3月3日", "3月3日"),
+        ("3gatumikkani09ji", "", "3がつみっかに09じ", "3月3日に09時", "3月3日に09時"),
+        ("1gatutuitati", "", "1がつついたち", "1月1日", "1月1日")
+    ] {
+        var input = Composition()
+        for key in keys {
+            if NumberWidth.digitValue(key) != nil || key.isUppercase {
+                guard input.appendLiteral(String(key)) else { return false }
+            } else if key == "." {
+                guard input.appendPunctuation(key) else { return false }
+            } else if !input.append(key) { return false }
+        }
+        guard let request = input.beginConversion(context: { "前" }), request.prefix == prefix,
+              request.reading == reading, request.context == "前" + prefix, request.localCandidates == nil,
+              input.finishConversion(request, candidates: [result]), input.markedText == expected,
+              input.cancelConversion(), input.markedText == prefix + reading,
+              let retry = input.beginConversion(), retry.reading == reading,
+              input.finishConversion(retry, candidates: [result]), input.commit() == expected else {
+            print("Numeric conversion regression:", keys)
+            return false
+        }
+    }
+    var input = Composition()
+    guard input.appendLiteral("ABC123"), let serial = input.beginConversion(), serial.prefix == "ABC",
+          serial.localCandidates?.contains("百二十三") == true,
+          input.finishConversion(serial, candidates: serial.localCandidates ?? []),
+          input.selectCandidate("１２３"), input.commit() == "ABC１２３" else { return false }
+    let invalid = ["1月9日", "01月9日", "01月10日", "09月01日", "0109日", "月日", "01月09日2"]
+    guard input.appendLiteral("０１がつ09にち"), let request = input.beginConversion(),
+          input.finishConversion(request, candidates: invalid + ["01月09日"]),
+          input.candidate == "０１月09日",
+          input.addAlternatives(invalid + ["01月09日", "01月09日付"], for: request),
+          input.candidates.filter({ $0 == "０１月09日" }).count == 1,
+          input.candidates.contains("０１月09日付"), input.candidates.contains(request.reading),
+          !input.candidates.contains(where: invalid.contains),
+          !input.addCorrections(invalid, for: request), input.commit() == "０１月09日" else { return false }
+    guard input.appendLiteral("1がつ9か"), let fallback = input.beginConversion(),
+          input.finishConversion(fallback, candidates: ["1月19日"]), input.markedText == "1がつ9か",
+          input.addAlternatives(["1月9日"], for: fallback), input.selectCandidate("1月9日"),
+          input.commit() == "1月9日" else { return false }
+    return true
+}
+
+private func runSelfTest() -> Bool {
+    guard testNumericReadings() else { return false }
+    guard testRankedCandidateWrap() else { return false }
+    guard testExpandedScriptColumn() else { return false }
+    guard testEditedLatinCandidates() else { return false }
+    if ReadingLexicon.shared != nil {
+        var field = ConversionRequest(prefix: "", reading: "からむめいを")
+        let names = ["絡明を", "カラム名を"]
+        guard field.initialCandidates(names, hasPreference: false) == Array(names.reversed()),
+              field.initialCandidates(names, hasPreference: true) == names else { return false }
+        field.context = "次の"
+        guard field.initialCandidates(names, hasPreference: false) == Array(names.reversed()),
+              field.initialCandidates(names, hasPreference: true) == names else { return false }
+        let middle = ConversionRequest(prefix: "", reading: "つぎにからむめいをかくにんする")
+        let original = "次に絡明を確認する"
+        guard middle.initialCandidates([original], hasPreference: false) == ["次にカラム名を確認する", original],
+              middle.initialCandidates([original], hasPreference: true) == [original],
+              middle.initialCandidates(["先に絡明を確認する"], hasPreference: false) == ["先に絡明を確認する"] else { return false }
+        let kanji = ConversionRequest(prefix: "", reading: "このにゅうりょくらんをひらく")
+        let old = "この入力量を開く"
+        guard kanji.initialCandidates(["この乳力欄を開く"], hasPreference: false) == ["この入力欄を開く", "この乳力欄を開く"],
+              kanji.initialCandidates([old], hasPreference: false) == [old] else { return false }
+        let status = ConversionRequest(prefix: "", reading: "しょぶんせい")
+        guard status.initialCandidates(["処分済"], hasPreference: false) == ["処分済"] else { return false }
+        let phrase = ConversionRequest(prefix: "", reading: "からむめいをへんこうする")
+        let model = "から無名を変更する"
+        guard phrase.initialCandidates([model], hasPreference: false) == ["カラム名を変更する", model],
+              phrase.initialCandidates([model], hasPreference: true) == [model],
+              phrase.initialCandidates(["絡明が変更する"], hasPreference: false) == ["絡明が変更する"] else { return false }
+        let management = ConversionRequest(prefix: "", reading: "たすくかんりをする")
+        guard management.initialCandidates(["佑管理をする"], hasPreference: false) == ["タスク管理をする", "佑管理をする"],
+              management.initialCandidates(["タスク管理をする"], hasPreference: false) == ["タスク管理をする"] else { return false }
+        let ambiguous = ConversionRequest(prefix: "", reading: "きょうめいを")
+        guard ambiguous.initialCandidates(["京明を"], hasPreference: false) == ["京明を"] else { return false }
+    }
+    let words = (0..<21).map { "変換\($0)" } + ["補正", "カナ", "ＡＢＣ", "abc", "かな", "追加"]
+    let compact = CandidateListLayout(candidates: words, selection: 5, expanded: false)
+    let expanded = CandidateListLayout(candidates: words, selection: 5, expanded: true, supplements: ["補正", "追加"])
+    guard compact.columns == 1, compact.rows == 9, compact.canExpand,
+          expanded.columns == 4, expanded.rows == 10, expanded.active == 0,
+          expanded.groups.map(\.count) == [9, 3, 13, 2],
+          expanded.heading(1, language: .japanese) == InterfaceLanguage.japanese.text("candidates.script"),
+          expanded.heading(2, language: .english).hasPrefix(InterfaceLanguage.english.text("candidates.conversion")),
+          expanded.heading(3, language: .japanese) == InterfaceLanguage.japanese.text("candidates.supplement"),
+          expanded.groups.flatMap({ $0 }).sorted() == Array(words.indices),
+          expanded.index(row: 0, column: 1) == nil,
+          expanded.index(row: 0, column: 0) == nil, expanded.index(row: 9, column: 0) == 8,
+          expanded.adjacentColumn(1) == expanded.groups[1].first else { return false }
+    let last = expanded.groups[2][9]
+    let page = CandidateListLayout(candidates: words, selection: last, expanded: true,
+                                   supplements: ["補正", "追加"], remembered: [0: 5])
+    let other = CandidateListLayout(candidates: words, selection: 21, expanded: true,
+                                    supplements: ["補正", "追加"], remembered: [2: last])
+    guard page.shortcut(0) == last, page.shortcut(4) == -1,
+          page.adjacentColumn(-1) == expanded.groups[1].first, page.index(row: 1, column: 3) == expanded.index(row: 1, column: 3),
+          other.adjacentColumn(-1) == last, other.shortcut(0) == 21,
+          page.step(by: -1).index == expanded.groups[2][8],
+          other.step(by: -1).index == expanded.groups[2].last,
+          compact.position(of: 0).row == 0, expanded.position(of: 0).row == 1 else { return false }
+    for row in 0..<compact.rows {
+        guard compact.index(row: row, column: 0) == row, expanded.index(row: row + 1, column: 0) == row,
+              page.index(row: row + 1, column: 0) == row, compact.shortcut(row) == expanded.shortcut(row) else { return false }
+    }
+    for index in words.indices {
+        let visible = CandidateListLayout(candidates: words, selection: index, expanded: true, supplements: ["補正", "追加"])
+        let position = visible.position(of: index)
+        guard visible.index(row: position.row, column: position.column) == index else { return false }
+    }
+    var walk = CandidateListLayout(candidates: words, selection: 0, expanded: true, supplements: ["補正", "追加"])
+    for column in expanded.groups.indices {
+        for index in expanded.groups[column] {
+            let next = walk.step(by: 1)
+            if column == 0 && index == 0 { continue }
+            guard next.column == column, next.index == index else { return false }
+            walk = CandidateListLayout(candidates: words, selection: index, expanded: true,
+                                       supplements: ["補正", "追加"], preferredColumn: column)
+        }
+    }
+    guard walk.step(by: 1).column == 0, walk.step(by: 1).index == 0 else { return false }
+    let forms = CandidateListLayout(candidates: words, selection: 10, expanded: false, forms: true)
+    guard forms.index(row: 1, column: 0) == 10, forms.shortcut(1) == 10 else { return false }
+    let sparse = CandidateListLayout(candidates: Array(words.prefix(9)) + ["カナ"], selection: 0, expanded: true)
+    guard sparse.adjacentColumn(1) == 9, sparse.index(row: 1, column: 2) == nil,
+          !CandidateListLayout(candidates: Array(words.prefix(9)), selection: 0, expanded: true).canExpand else { return false }
     let custom = CandidatePalette(settings: [CandidateTheme.setting: "custom", CandidateTheme.keySetting: "#FFFF00",
                                               CandidateTheme.baseSetting: "#101010"])
     let facet = CandidatePalette(settings: [CandidateTheme.setting: "facet"], appearance: NSAppearance(named: .darkAqua))

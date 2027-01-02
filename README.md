@@ -12,9 +12,9 @@ Sorekana（それかな）は、ExaEdgeが開発するApple Silicon搭載Mac向�
 
 ### インストーラで始める
 
-Apple Silicon搭載Mac向けのv0.3.8は、未署名・未公証の開発者向けOSSプレビューです。自己責任でお試しください。
+macOS 26以降のApple Silicon搭載Mac向けのv0.4.0は、未署名・未公証の開発者向けOSSプレビューです。自己責任でお試しください。
 
-1. [v0.3.8の試用版とSHA-256](https://github.com/exaedge/sorekana/releases/tag/v0.3.8)のページで `Sorekana-0.3.8-macos-arm64.pkg` をダウンロードし、ダブルクリックしてインストールします。
+1. [v0.4.0の試用版とSHA-256](https://github.com/exaedge/sorekana/releases/tag/v0.4.0)のページで `Sorekana-0.4.0-macos-arm64.pkg` をダウンロードし、ダブルクリックしてインストールします。
 2. 「システム設定」→「キーボード」→「テキスト入力」の「編集」→「＋」を開き、日本語の「それかな」または「Sorekana」を追加します。一覧に表示されなければ、再ログインして確認します。
 
 ダブルクリックして開けなかったら、「システム設定」→「プライバシーとセキュリティ」を開き、画面下部の「セキュリティ」に対象のファイル名が表示されていれば「このまま開く」を押し、確認画面で「開く」を選びます。 [Appleの案内](https://support.apple.com/ja-jp/102445)
@@ -24,6 +24,7 @@ Apple Silicon搭載Mac向けのv0.3.8は、未署名・未公証の開発者向�
 <img src="docs/assets/candidate-panel-expanded.png" width="608" alt="提案候補の横にカタカナ・英字、変換、補完・補正を展開した例（合成入力）">
 
 - Core ML向けに最適化した35Mパラメータのかな漢字変換モデルが、読みと文脈から端末内で変換します。
+- 設定で「ライブ変換（試験版・Core MLのみ）」を有効にすると、入力中に変換候補が表示されます。学習履歴は日時順でも表示でき、直前の学習を取り消せます。
 - Spaceで変換し、もう一度押すと「提案候補」が最大9件並びます。「さらに表示」を選ぶと、最初の一覧を残したまま「カタカナ・英字」「変換」「補完・補正」の3列が横に開きます。
 - 拡張すると、候補のある最初の列の先頭が選ばれます。列の最後でSpaceを押すと、次の列の先頭に移ります。数字キーは選択中の列に対応します。Shift＋↑／↓で候補群を移動できます。
 - 「文字種（→）」でひらがな、カタカナ、半角・全角の英字などを選べます。Shift＋←／→で変換範囲を調整できます。
@@ -50,7 +51,7 @@ v0.3.0のmacOS入力ソースは、SwiftからCore MLを直接実行する構成
 - かな漢字変換は、yuuki14202028の `kanakanji-encdec-35m` をExaEdgeがCore ML向けに最適化したモデル（35M、INT8重み・FP16演算、CPU）を既定とします。Encoderが読みを処理し、Decoderが文脈に応じた変換を生成します。第1候補を先行表示し、続いて幅10のbeam探索で候補を追加します。
 - Swiftの補正ロジックがタイプミスの代替読みと候補を生成します。判定資材がある場合、8.6Mの蒸留判定モデル（Core ML FP32、CPU）が元の変換と補正候補を比較し、補正候補内の順位付けに利用します。
 - 同梱の拡張辞書から同音異義語などを追加し、候補学習が有効なら確定候補・読み・文脈の照合値（HMAC）などを端末内のSQLiteに記録して順位付けに反映します。
-- 従来のGGUFモデルも設定で選択できます。Pythonと `llama.cpp` を用いる既存経路はCLIでも利用できます。 [モデルと動作環境](docs/models.md)
+- アプリの変換はCore MLに一本化しました。GGUFモデルは別途[CLI](docs/models.md#downloads-and-checksums)で利用できます。
 
 [手動で入力ソースを追加する](#自分のmacで使う場合)
 
@@ -103,18 +104,6 @@ sorekana="$HOME/Library/Input Methods/Sorekana.app/Contents/MacOS/Sorekana"
 
 ### 従来GGUFモデルとCLI
 
-従来のGGUFモデルをアプリやCLIで使う場合は、次の手順で追加します。
-
-1. Pythonを用意します。Python 3.14をインストールした場合は、入力ソースで使う実行ファイルを指定します。 [Pythonの指定方法](docs/models.md#python-runtime)
-2. [ランタイムとモデルの取得手順](docs/models.md#downloads-and-checksums)に従って、`~/Library/Application Support/Local-IME/runtime/` に `llama-completion` とその同梱ライブラリをまとめて配置し、`~/Library/Application Support/Local-IME/models/` に `kanakanji-edge-33m-Q8_0.gguf` を置きます。CLI用のファイルも利用できます。リポジトリ直下の `.local/runtime/` と `.local/models/` にファイルがあり、Mac側の配置先が空なら、次のコマンドでコピーできます。
-
-   ```sh
-   assets="$HOME/Library/Application Support/Local-IME"
-   mkdir -p "$assets"
-   ditto "$PWD/.local/runtime" "$assets/runtime"
-   ditto "$PWD/.local/models" "$assets/models"
-   ```
-
 [対応環境と導入ガイド](docs/models.md)に従い、推論ランタイムとCLIの既定モデル `kanakanji-edge-33m` を用意します。リポジトリ直下で次の例を試せます。
 
 ```sh
@@ -141,13 +130,13 @@ python3 tests/run_implicit_commit.py
 python3 tests/run_ja_conversion_cases.py --model kanakanji-edge-33m --output .local/ja-conversion-results.tsv
 ```
 
-## v0.3.8について
+## v0.4.0について
 
-提案候補を見ながら、表記や変換の種類ごとに別の候補を探せるようになりました。
+設定で「ライブ変換（試験版・Core MLのみ）」を有効にすると、入力しながら変換候補を確認できます。Returnで表示中の文字を確定します。数字キーで候補を選べるのは番号付きの一覧を開いている間だけです。
 
-公開試用版にはCore MLの変換・判定モデル、拡張辞書、従来GGUFモデルと実行環境を同梱します。既存の設定で従来モデルを指定している場合は設定画面から35Mモデルに切り替えられます。
+インストーラにはCore MLの変換・判定モデルと拡張辞書を同梱しています。アプリから従来のGGUFモデル、Python、llama.cppを外しました。
 
-動作確認はApple Silicon搭載MacのmacOS 27.3で実施しました。ビルドターゲットはmacOS 15.0です。macOS 15での実機検証と、別のMacへの新規インストールは未実施です。配布物の詳細は[v0.3.8のRelease](https://github.com/exaedge/sorekana/releases/tag/v0.3.8)をご覧ください。 [動作環境](docs/models.md#requirements)
+Apple Silicon搭載MacとmacOS 26以降が必要です。配布物の詳細は[v0.4.0のRelease](https://github.com/exaedge/sorekana/releases/tag/v0.4.0)をご覧ください。 [動作環境](docs/models.md#requirements)
 
 ## Sorekana本体のライセンス
 
@@ -159,7 +148,7 @@ Copyright 2026 ExaEdge. 自作のソースコード、ビルドスクリプト�
 
 8.6Mの判定モデルの教師モデルと開発版アプリに同梱する通知については[第三者資材とライセンス](THIRD_PARTY_NOTICES.md)をご覧ください。
 
-CLIやGGUFモデルを使う場合は、モデルと実行環境を別途取得します。取得先の固定版、SHA-256、モデルの選び方は導入ガイドをご覧ください。 [モデル導入ガイド](docs/models.md) · [第三者資材とライセンス](THIRD_PARTY_NOTICES.md)
+CLIを使う場合は、モデルと実行環境を別途取得します。取得先の固定版、SHA-256、モデルの選び方は導入ガイドをご覧ください。 [モデル導入ガイド](docs/models.md) · [第三者資材とライセンス](THIRD_PARTY_NOTICES.md)
 
 - `kanakanji-edge-33m` の重みとモデル作者が追加した制御トークン3個は Apache-2.0 です。重みを再配布する場合はライセンス本文を添付し、改変箇所と該当する上流の表示を保持します。 [固定版モデルカード](https://huggingface.co/yuuki14202028/kanakanji-edge-33m/resolve/da588df2db17e5ab69316986823806ec5f911450/README.md) · [固定版LICENSE](https://huggingface.co/yuuki14202028/kanakanji-edge-33m/resolve/da588df2db17e5ab69316986823806ec5f911450/LICENSE) · [Apache-2.0の配布条件（第4条）](https://www.apache.org/licenses/LICENSE-2.0.html)
 - GGUFに内蔵される京都大学 `ku-nlp/gpt2-small-japanese-char` 由来の語彙とマージ規則は CC BY-SA 4.0 です。GGUFを再配布する場合は、重みの表示に加え、ku-nlpへの帰属、ライセンスへのリンク、改変した場合はその表示を含めます。語彙やマージ規則の翻案を配布する場合は継承条項も適用されます。 [モデルカード](https://huggingface.co/yuuki14202028/kanakanji-edge-33m?library=transformers#ライセンス) · [ku-nlp](https://huggingface.co/ku-nlp/gpt2-small-japanese-char) · [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/legalcode)

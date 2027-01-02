@@ -6,6 +6,9 @@ import InputMethodKit
 final class LocalIMEController: IMKInputController {
     private static let noReplacement = NSRange(location: NSNotFound, length: 0)
     private var composition = Composition()
+    private let live = LiveConversion(isRegistered: AgentDictionaryStore.isRegistered)
+    private var liveEnabled = false
+    private weak var liveClient: AnyObject?
     private var running = false
     private var queued: ConversionRequest?
     private var candidateWindow: CandidatePanel?
@@ -36,6 +39,7 @@ final class LocalIMEController: IMKInputController {
         weak var sender: AnyObject?
         let clientID: String
         let candidate: LearnedCandidate
+        let generation = CandidateHistory.preferenceGeneration
     }
 
     // Only retain the keys following a deferred confirmation, never the original NSEvent.
@@ -43,6 +47,7 @@ final class LocalIMEController: IMKInputController {
         let code: Int
         let shifted: Bool
         let character: Character?
+        let timestamp: TimeInterval
         var printable: Bool {
             guard let character else { return false }
             return character.asciiValue.map { (33...126).contains($0) } == true
@@ -78,6 +83,7 @@ final class LocalIMEController: IMKInputController {
 
     override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
         guard let event, event.type == .keyDown, let client = sender as? IMKTextInput else { return false }
+        if liveEnabled && liveClient !== (client as AnyObject) { live.reset() }
         checkTemporaryPreferenceClient(client)
         recentClientCommit = nil
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
@@ -96,7 +102,7 @@ final class LocalIMEController: IMKInputController {
         let code = Int(event.keyCode)
         let backspace = code != kVK_ForwardDelete && (character == "\u{8}" || character == "\u{7F}")
         let key = Key(code: backspace ? kVK_Delete : code, shifted: event.modifierFlags.contains(.shift),
-                      character: character)
+                      character: character, timestamp: event.timestamp)
         return handle(key, in: client)
     }
 
@@ -207,10 +213,20 @@ final class LocalIMEController: IMKInputController {
             if converting { return true }
         case kVK_Return, kVK_ANSI_KeypadEnter:
             guard !composition.isEmpty else { return false }
-            if !composition.deferCommit(learning: .confirmedSegment) { commit(to: client, learning: .confirmedSegment) }
+            // Space may still be computing the first candidate. Return accepts
+            // the visible reading before a first result can replace it.
+            if composition.request != nil && !composition.commitWhenReady && !composition.hasConversionRanges {
+                commit(to: client, learning: .none, enterTime: key.timestamp)
+            } else if !composition.deferCommit(learning: .confirmedByReturn) {
+                commit(to: client, learning: .confirmedByReturn, enterTime: key.timestamp)
+            }
             return true
         case kVK_Escape:
             guard !composition.isEmpty else { return false }
+            if live.hasPreview {
+                mark(in: client)
+                return true
+            }
             if setCharacterForms(false, in: client) { return true }
             let displayed = composition.displayedRequest?.id
             if composition.cancelConversion() {
@@ -232,7 +248,7 @@ final class LocalIMEController: IMKInputController {
             composition.backspace()
             if queued != composition.request { queued = nil }
             candidateWindow?.hide()
-            mark(in: client)
+            mark(in: client, editing: true)
             if composition.candidate != nil { refreshCandidateWindow(in: client) }
             return true
         default:
@@ -244,9 +260,10 @@ final class LocalIMEController: IMKInputController {
             return false
         }
 
-        if (composition.candidate != nil || composition.request != nil), !key.shifted,
-           let digit = Self.candidateIndex(for: character) {
-            let index = digit < 0 ? digit : candidateLayout.shortcut(digit)
+        // Reserve 1...9 for the numbered list. Zero always starts new input.
+        if candidateListExpanded, !key.shifted, composition.candidate != nil || composition.request != nil,
+           let digit = NumberWidth.digitValue(character), digit > 0 {
+            let index = candidateLayout.shortcut(Int(digit) - 1)
             if index >= 0, composition.deferCommit(at: index, learning: .selected) { return true }
             if index >= 0, composition.selectCandidate(at: index) {
                 commit(to: client, learning: .selected)
@@ -267,7 +284,7 @@ final class LocalIMEController: IMKInputController {
         if !accepts(character), let symbol = KeyboardSymbol.fullwidth(character) {
             resetReportPrompt()
             if composition.appendTrailingSymbol(symbol) {
-                mark(in: client)
+                mark(in: client, editing: true)
             } else {
                 NSSound.beep()
             }
@@ -292,7 +309,7 @@ final class LocalIMEController: IMKInputController {
             }
             if edited {
                 queued = nil
-                mark(in: client)
+                mark(in: client, editing: true)
             } else {
                 NSSound.beep()
             }
@@ -342,8 +359,15 @@ final class LocalIMEController: IMKInputController {
         super.activateServer(sender)
         resetReportPrompt()
         (numberWidth, punctuation) = LocalConversion.typingPreferences()
-        candidatePalette = CandidatePalette(settings: (try? LocalConversion.settingsSnapshot()) ?? [:])
-        CandidateHistory.refreshPreeditReadings()
+        live.reset()
+        let settings = (try? LocalConversion.settingsSnapshot()) ?? [:]
+        liveEnabled = settings["LiveConversion"] == "enabled" && (settings["Model"] ?? LocalConversion.defaultModel) == LocalConversion.defaultModel
+        candidatePalette = CandidatePalette(settings: settings)
+        if settings["CandidateLearning"] == "enabled" {
+            CandidateHistory.refreshPreeditReadings()
+        } else {
+            CandidateHistory.invalidatePreferences()
+        }
         LocalConversion.primaryQueue.async { LocalConversion.preparePrimary() }
     }
 
@@ -381,7 +405,8 @@ final class LocalIMEController: IMKInputController {
 
     private func takeTemporaryPreference(for request: ConversionRequest, in client: IMKTextInput) -> String? {
         checkTemporaryPreferenceClient(client)
-        guard let preference = temporaryPreference, preference.candidate.reading == request.reading,
+        guard let preference = temporaryPreference, preference.generation == CandidateHistory.preferenceGeneration,
+              preference.candidate.reading == request.reading,
               CandidateHistory.canLearn(request), composition.canUseTemporaryPreference else { return nil }
         temporaryPreference = nil
         guard CandidateHistory.isEnabled, Self.lacksContext(request.context, after: preference.candidate.text) else { return nil }
@@ -406,7 +431,7 @@ final class LocalIMEController: IMKInputController {
               marked.length > 0, marked.location <= length,
               marked.length <= length - marked.location else { return nil }
         var copy = composition
-        let text = copy.commit()
+        let text = live.committing(composition.markedText, finalized: copy.commit())
         guard !text.isEmpty else { return nil }
         let sender = client as AnyObject
         return SuspendedComposition(composition: composition, expanded: candidateListExpanded,
@@ -446,10 +471,6 @@ final class LocalIMEController: IMKInputController {
     private func accepts(_ character: Character) -> Bool {
         "abcdefghijklmnopqrstuvwxyz-,.".contains(character)
             || (character == "'" && composition.acceptsApostrophe)
-    }
-
-    private static func candidateIndex(for character: Character) -> Int? {
-        NumberWidth.digitValue(character).map { Int($0) - 1 }
     }
 
     private static func leftContext(from client: IMKTextInput) -> String? {
@@ -637,6 +658,7 @@ final class LocalIMEController: IMKInputController {
     }
 
     private func convert(_ request: ConversionRequest, in client: IMKTextInput) {
+        live.reset()
         if let local = request.localCandidates, request.typoKeys == nil {
             queued = nil
             _ = composition.finishConversion(request, candidates: local)
@@ -679,7 +701,8 @@ final class LocalIMEController: IMKInputController {
             }
             let result = try? LocalConversion.primary(for: request)
             let candidate = result?.primary
-            let ranking = candidate.map { CandidateHistory.rankedConversion(for: request, primary: $0.text) }
+            let ranking = candidate.map { CandidateHistory.rankedConversion(
+                for: request, primary: $0.text, isRegistered: AgentDictionaryStore.isRegistered) }
             let dictionary = AgentDictionaryStore.rank(reading: request.reading, context: request.context,
                                                        ordinary: ranking?.candidates ?? [], learned: ranking?.hasLearnedPreference ?? false)
             var ranked = request.initialCandidates(dictionary.candidates, hasPreference: dictionary.hasPreference)
@@ -690,7 +713,8 @@ final class LocalIMEController: IMKInputController {
             }
             DispatchQueue.main.async { [weak self, ranked] in
                 self?.primaryFinished(request, candidate: candidate, ranked: ranked, alternate: alternate,
-                                      hasLearnedPreference: dictionary.hasPreference, supplements: supplements)
+                                      hasLearnedPreference: dictionary.hasPreference, supplements: supplements,
+                                      registered: dictionary.registered)
             }
         }
     }
@@ -718,7 +742,8 @@ final class LocalIMEController: IMKInputController {
     }
 
     private func primaryFinished(_ request: ConversionRequest, candidate: LocalConversion.PrimaryResult?, ranked: [String],
-                                 alternate: String?, hasLearnedPreference: Bool = false, supplements: Set<String> = []) {
+                                 alternate: String?, hasLearnedPreference: Bool = false, supplements: Set<String> = [],
+                                 registered: Set<String> = []) {
         running = false
         defer { startQueuedConversion() }
         guard composition.request == request else { return }
@@ -729,7 +754,7 @@ final class LocalIMEController: IMKInputController {
         let hasLearnedPreference = hasLearnedPreference || promoted != nil
         guard composition.finishConversion(request, candidates: ranked,
                                            alternateCandidate: alternate == promoted ? nil : alternate,
-                                           temporaryCandidate: promoted, supplements: supplements) else { return }
+                                           temporaryCandidate: promoted, supplements: supplements, registered: registered) else { return }
         let waitForNumber = composition.requestedIndex.map { !composition.candidates.indices.contains($0) } ?? false
         if composition.commitWhenReady, candidate == nil || !waitForNumber {
             let learning = composition.deferredLearning
@@ -788,12 +813,29 @@ final class LocalIMEController: IMKInputController {
         }
     }
 
-    private func mark(in client: IMKTextInput, replacing replacement: NSRange = LocalIMEController.noReplacement) {
-        let text = composition.markedText
+    private func mark(in client: IMKTextInput, editing: Bool = false, replacing replacement: NSRange = LocalIMEController.noReplacement) {
+        let raw = composition.markedText
+        let text: String
+        if liveEnabled && editing && composition.request == nil && composition.displayedRequest == nil && !allMarkedTextSelected {
+            liveClient = client as AnyObject
+            let id = client.uniqueClientIdentifierString()
+            text = live.update(raw, context: { Self.leftContext(from: client) }) { [weak self] result in
+                guard let self, let target = self.client(), self.liveClient === (target as AnyObject),
+                      self.composition.markedText == raw, target.uniqueClientIdentifierString() == id,
+                      target.markedRange().location != NSNotFound else { return }
+                target.setMarkedText(result, selectionRange: NSRange(location: result.utf16.count, length: 0),
+                                     replacementRange: Self.noReplacement)
+                self.live.didDisplay(result)
+            }
+        } else {
+            live.reset()
+            text = raw
+        }
         let selectedAll = allMarkedTextSelected ? NSRange(location: 0, length: text.utf16.count) : nil
         guard let active = composition.activeSelection else {
             client.setMarkedText(text, selectionRange: selectedAll ?? NSRange(location: text.utf16.count, length: 0),
                                  replacementRange: replacement)
+            live.didDisplay(text)
             return
         }
         let marked = NSMutableAttributedString(string: text, attributes: [.underlineStyle: NSUnderlineStyle.single.rawValue])
@@ -824,15 +866,22 @@ final class LocalIMEController: IMKInputController {
         repeat { commitAndContinue(to: client) } while !composition.isEmpty
     }
 
-    private func commit(to client: IMKTextInput, suffix: String = "", learning: Composition.Learning = .none) {
+    private func commit(to client: IMKTextInput, suffix: String = "", learning: Composition.Learning = .none,
+                        enterTime: TimeInterval? = nil) {
         guard !composition.isEmpty || !suffix.isEmpty else { return }
         resetReportPrompt()
-        let choices = composition.choicesToLearn(learning)
+        var choices = composition.choicesToLearn(learning)
         if let candidate = composition.choiceToPreferOnce(learning), CandidateHistory.isEnabled,
            let clientID = client.uniqueClientIdentifierString(), !clientID.isEmpty {
             temporaryPreference = TemporaryPreference(sender: client as AnyObject, clientID: clientID, candidate: candidate)
         }
-        let text = composition.commit() + suffix
+        let raw = composition.markedText
+        let confirmed = live.committing(raw, finalized: composition.commit(), enterTime: enterTime)
+        if enterTime != nil, choices.isEmpty, let choice = live.confirmedChoice(reading: raw, text: confirmed) {
+            choices.append(choice)
+        }
+        let text = confirmed + suffix
+        live.reset()
         allMarkedTextSelected = false
         queued = nil
         candidateWindow?.hide()
@@ -841,6 +890,7 @@ final class LocalIMEController: IMKInputController {
     }
 
     private func clear() {
+        live.reset()
         temporaryPreference = nil
         resetReportPrompt()
         composition.cancel()
@@ -1031,11 +1081,37 @@ private func testNumericReadings() -> Bool {
     return true
 }
 
+private func testJoinedLatinInput() -> Bool {
+    var input = Composition()
+    for key in "stop" { guard input.append(key) else { return false } }
+    guard input.appendTrailingSymbol("＆"), input.markedText == "stop&" else { return false }
+    for key in "resume" { guard input.append(key) else { return false } }
+    guard input.markedText == "stop&resume", let request = input.beginConversion(),
+          request.prefix.isEmpty, request.localCandidates?.first == "stop&resume",
+          input.finishConversion(request, candidates: request.localCandidates ?? []),
+          input.setCharacterForms(true), input.candidates.contains("STOP&RESUME"),
+          input.cancelConversion(), input.markedText == "stop&resume" else { return false }
+    input.backspace()
+    guard input.append("e"), input.commit() == "stop&resume" else { return false }
+    for key in "kana" { guard input.append(key) else { return false } }
+    guard input.appendTrailingSymbol("＆"), input.commit() == "かな＆" else { return false }
+    return true
+}
+
 private func runSelfTest() -> Bool {
+    guard testJoinedLatinInput() else { return false }
     guard testNumericReadings() else { return false }
     guard testRankedCandidateWrap() else { return false }
     guard testExpandedScriptColumn() else { return false }
     guard testEditedLatinCandidates() else { return false }
+    let quantity = ConversionRequest(prefix: "", reading: "かずはおおすぎでは")
+    let choices = ["数は大杉では", "数は多すぎでは"]
+    guard quantity.initialCandidates(choices, hasPreference: false) == Array(choices.reversed()),
+          quantity.initialCandidates(choices, hasPreference: true) == choices,
+          ConversionRequest.quantityPredicate(reading: "おおすぎさん", model: "大杉さん") == nil,
+          ConversionRequest.quantityPredicate(reading: "おおすぎえき", model: "大杉駅") == nil,
+          ConversionRequest.quantityPredicate(reading: "きたおおすぎでは", model: "北大杉では") == nil,
+          ConversionRequest.quantityPredicate(reading: "おおすぎでは", model: "多すぎでは") == nil else { return false }
     if ReadingLexicon.shared != nil {
         var field = ConversionRequest(prefix: "", reading: "からむめいを")
         let names = ["絡明を", "カラム名を"]
@@ -1558,7 +1634,9 @@ private func runSelfTest() -> Bool {
     for key in "utsuru" { guard composition.append(key) else { return false } }
     guard let learning = composition.beginConversion(context: { "次の席に" }),
           composition.finishConversion(learning, candidates: ["映る", "移る"]),
-          composition.choicesToLearn(.confirmedSegment).isEmpty,
+          composition.choicesToLearn(.selected).isEmpty,
+          composition.choicesToLearn(.confirmedByReturn) == [CandidateSelection(candidate: LearnedCandidate(reading: "うつる", text: "映る"),
+                                                                               context: "次の席に")],
           composition.moveCandidate(by: 1) == "移る",
           composition.choicesToLearn(.selected) == [CandidateSelection(candidate: LearnedCandidate(reading: "うつる", text: "移る"),
                                                             context: "次の席に")],

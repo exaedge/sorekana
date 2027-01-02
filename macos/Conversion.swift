@@ -20,7 +20,11 @@ struct LocalConversion {
         (id: "jinen-v2-small", filename: "jinen-v2-small-Q5_K_M.gguf"),
         (id: "jinen-v2-xsmall", filename: "jinen-v2-xsmall-Q5_K_M.gguf"),
     ]
+    #if COREML_ONLY
+    static let models = [defaultModel]
+    #else
     static let models = [defaultModel] + modelFiles.map(\.id)
+    #endif
 
     struct PrimaryResult {
         let text: String
@@ -133,6 +137,25 @@ struct LocalConversion {
         return PrimaryResult(text: result, resources: worker.resources, native: nil)
     }
 
+    static func liveResult(_ reading: String, context: String, token: DispatchWorkItem,
+                           isRegistered: (String, String) -> Bool = { _, _ in false }) throws -> String {
+        dispatchPrecondition(condition: .onQueue(primaryQueue))
+        guard try selectedModel() == defaultModel else { throw ConversionError.unavailable }
+        guard !token.isCancelled else { throw CancellationError() }
+        let request = ConversionRequest(prefix: "", reading: reading, context: context)
+        let ranking = CandidateHistory.rankedConversion(for: request, primary: reading,
+                                                         isRegistered: isRegistered)
+        if ranking.hasLearnedPreference, let preferred = ranking.candidates.first { return preferred }
+        // Short readings can reuse history without starting an extra model pass.
+        guard reading.count >= 4 else { throw ConversionError.unavailable }
+        let engine = try nativeEngine(alternatives: false)
+        if token.isCancelled { throw CancellationError() }
+        let input = try engine.prepare(reading: reading, context: context)
+        guard let text = try engine.candidates(input, width: 1, cancelled: { token.isCancelled }).first
+        else { throw ConversionError.invalidCandidate }
+        return ConversionRequest.quantityPredicate(reading: reading, model: text) ?? text
+    }
+
     private static func nativeEngine(alternatives: Bool) throws -> NativeConversion {
         if alternatives, let nativeAlternatives { return nativeAlternatives }
         if !alternatives, let nativePrimary { return nativePrimary }
@@ -143,7 +166,11 @@ struct LocalConversion {
     }
 
     private static func selectedModel() throws -> String {
-        try settingsSnapshot()["Model"] ?? defaultModel
+        #if COREML_ONLY
+        return defaultModel
+        #else
+        return try settingsSnapshot()["Model"] ?? defaultModel
+        #endif
     }
 
     private static func activeWorker() throws -> Worker {
@@ -336,5 +363,181 @@ struct LocalConversion {
             throw ConversionError.invalidSettings
         }
         return file.filename
+    }
+}
+
+// Main-thread preedit state. Never feed a provisional spelling back into the raw composition.
+final class LiveConversion {
+    private let isRegistered: (String, String) -> Bool
+
+    init(isRegistered: @escaping (String, String) -> Bool = { _, _ in false }) {
+        self.isRegistered = isRegistered
+    }
+
+    private var pending: DispatchWorkItem?
+    private var token: DispatchWorkItem?
+    private var latest = ""
+    private var left: String?
+    private var render: ((String) -> Void)?
+    private var running = false
+    private var inFlight = ""
+    private var lastKey: TimeInterval?
+    private var idleMilliseconds = 20
+    var hasPreview: Bool { !source.isEmpty }
+    private var source = ""
+    private var preview = ""
+    // Only retain presentations for the current edit. A decode can overtake
+    // a Return event while the input method is waiting on the main queue.
+    private var presentations: [(time: TimeInterval, text: String)] = []
+
+    func didDisplay(_ text: String, at time: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        guard !latest.isEmpty, presentations.last?.text != text else { return }
+        presentations.append((time, text))
+    }
+
+    private var prefix = ""
+    private var converted = ""
+
+    private func cancelPendingConversion() {
+        pending?.cancel()
+        token?.cancel()
+        pending = nil
+        token = nil
+        running = false
+        inFlight = ""
+    }
+
+    func reset() {
+        cancelPendingConversion()
+        idleMilliseconds = 20
+        lastKey = nil
+        left = nil
+        latest = ""
+        presentations.removeAll()
+        render = nil
+        source = ""
+        preview = ""
+        prefix = ""
+        converted = ""
+    }
+
+    // Prefer the text sent to the client over an unpublished decoder result.
+    func committing(_ raw: String, finalized: String, enterTime: TimeInterval? = nil) -> String {
+        // A pending roman n still needs the standard n → ん finalization.
+        if raw == latest, raw == finalized, let last = presentations.last {
+            if let enterTime, enterTime > 0 {
+                return presentations.last(where: { $0.time <= enterTime })?.text ?? presentations[0].text
+            }
+            return last.text
+        }
+        guard hasPreview, raw.hasPrefix(source), finalized.hasPrefix(source) else { return finalized }
+        return preview + finalized.dropFirst(source.count)
+    }
+
+    func confirmedChoice(reading: String, text: String) -> CandidateSelection? {
+        guard let left, reading == latest, !presentations.isEmpty, prefix.isEmpty else { return nil }
+        let request = ConversionRequest(prefix: "", reading: reading, context: left)
+        let registered: Set<String> = CandidateHistory.isLatinName(text) &&
+            isRegistered(reading, text) ? [text] : []
+        guard let candidate = CandidateHistory.candidate(text, for: request, reading: reading,
+                                                         registered: registered) else { return nil }
+        return CandidateSelection(candidate: candidate, context: left)
+    }
+
+    func exact(_ raw: String) -> String? {
+        source == raw && !preview.isEmpty ? preview : nil
+    }
+
+    func update(_ raw: String, context: () -> String? = { "" }, display: @escaping (String) -> Void) -> String {
+        // A pending consonant (e.g. "k" -> "か") is not part of the stable reading.
+        if !raw.hasPrefix(source) || (running && !raw.hasPrefix(inFlight)) { reset() }
+        if left == nil { left = context().map { String($0.suffix(64)) } }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let lastKey {
+            // A fixed short timeout starves drafts at normal human typing speeds.
+            idleMilliseconds = min(100, max(16, Int((now - lastKey) * 1300)))
+        }
+        lastKey = now
+        if latest != raw { presentations.removeAll() }
+        latest = raw
+        render = display
+        if prefix.isEmpty, let left, let preferred = CandidateHistory.livePreference(raw, context: left) {
+            cancelPendingConversion()
+            source = raw
+            preview = preferred
+            return preferred
+        }
+        let visible = preview + raw.dropFirst(source.count)
+        if running {
+            // Keep complete sentences. Stop obsolete drafts at a decoder step on idle.
+            if !Self.isBoundary(String(inFlight.dropFirst(prefix.count))) && raw != inFlight {
+                pending?.cancel()
+                let id = token
+                let idle = DispatchWorkItem { [weak self] in
+                    guard let self, self.running, self.token === id else { return }
+                    self.token?.cancel()
+                }
+                pending = idle
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(idleMilliseconds), execute: idle)
+            }
+            return visible
+        }
+        schedule()
+        return visible
+    }
+
+    private static func isBoundary(_ part: String) -> Bool {
+        part.hasSuffix("。") || (part.hasSuffix("、") && part.count >= 22) || part.count >= 64
+    }
+
+    private func schedule() {
+        pending?.cancel()
+        let reading = String(latest.prefix { ("ぁ"..."ゖ").contains($0) || "ー、。・".contains($0) })
+        guard !reading.isEmpty, reading != source, reading.hasPrefix(prefix) else { return }
+        let rest = reading.dropFirst(prefix.count)
+        // Reuse complete sentences and long clauses. Keep short clauses together for disambiguation.
+        var part = ""
+        for c in rest {
+            part.append(c)
+            if Self.isBoundary(part) { break }
+        }
+        let chunk = part
+        guard !chunk.isEmpty else { return }
+        let stable = Self.isBoundary(chunk)
+        let left = self.left ?? ""
+        let context = prefix.isEmpty ? left : (prefix.hasSuffix("。") ? "" : String((left + converted).suffix(48)))
+        let key = prefix + chunk
+        let before = converted
+        let current = DispatchWorkItem {}
+        token = current
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.token === current else { return }
+            self.pending = nil
+            self.running = true
+            self.inFlight = key
+            LocalConversion.primaryQueue.async { [weak self, isRegistered] in
+                let text = try? LocalConversion.liveResult(chunk, context: context, token: current, isRegistered: isRegistered)
+                DispatchQueue.main.async {
+                    guard let self, self.token === current else { return }
+                    self.running = false
+                    if let text, !current.isCancelled, self.latest.hasPrefix(key) {
+                        if stable {
+                            self.prefix = key
+                            self.converted = before + text
+                        }
+                        self.source = key
+                        self.preview = before + text
+                        self.render?(self.preview + self.latest.dropFirst(key.count))
+                    }
+                    // An unconvertible suffix stays visible as typed. Retry only on new input.
+                    if self.latest != reading || (text != nil && key != reading) { self.schedule() }
+                }
+            }
+        }
+        pending = work
+        // Start a sentence as soon as it closes. Otherwise let fast keystrokes coalesce.
+        let delay = stable || reading.count - source.count >= 10 ? 0 : 16
+        if delay == 0 { DispatchQueue.main.async(execute: work) }
+        else { DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay), execute: work) }
     }
 }

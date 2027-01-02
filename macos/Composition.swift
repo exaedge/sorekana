@@ -137,11 +137,23 @@ struct ConversionRequest: Equatable {
                                        "6": "むいか", "7": "なのか", "8": "ようか", "9": "ここのか", "10": "とおか",
                                        "14": "じゅうよっか", "20": "はつか", "24": "にじゅうよっか"]
 
+    // The model can reinterpret a quantity as a surname when the final は arrives.
+    // Limit the preference to a bare predicate or a new phrase after a particle.
+    static func quantityPredicate(reading: String, model: String) -> String? {
+        let ending = "おおすぎでは"
+        let spelling = "大杉では"
+        guard reading.hasSuffix(ending), model.hasSuffix(spelling) else { return nil }
+        let left = reading.dropLast(ending.count)
+        let before = model.dropLast(spelling.count)
+        guard left.last == before.last, left.last.map({ "はがもにを、。".contains($0) }) ?? true else { return nil }
+        return before + "多すぎでは"
+    }
+
     // Retain the model's original spelling for manual selection.
     func initialCandidates(_ candidates: [String], hasPreference: Bool) -> [String] {
-        guard !hasPreference, alternateReading == nil,
-              let first = candidates.first, let lexicon = ReadingLexicon.shared,
-              let preferred = lexicon.preferredCompound(reading: reading, model: first) else { return candidates }
+        guard !hasPreference, alternateReading == nil, let first = candidates.first,
+              let preferred = Self.quantityPredicate(reading: reading, model: first)
+                ?? ReadingLexicon.shared?.preferredCompound(reading: reading, model: first) else { return candidates }
         return [preferred] + candidates.filter { $0 != preferred }
     }
 
@@ -252,7 +264,7 @@ struct PunctuationPreferences: Equatable {
 
 struct Composition {
     enum Learning {
-        case none, selected, confirmedSegment
+        case none, selected, confirmedByReturn
     }
 
     private struct Part {
@@ -283,6 +295,7 @@ struct Composition {
     private(set) var request: ConversionRequest?
     private(set) var displayedRequest: ConversionRequest?
     private var ordinaryCandidates: [String] = []
+    private var registeredSurfaces: Set<String> = []
     private var additions: Set<String> = []
     var supplementalCandidates: Set<String> {
         additions.union(correctionCandidates).union(alternateCandidates)
@@ -333,16 +346,18 @@ struct Composition {
                     ?? (alternateCandidates.contains(candidate) ? alternate : primary)
             }
         }
-        guard let entry = CandidateHistory.candidate(candidate, for: displayedRequest, reading: reading) else { return nil }
+        guard let entry = CandidateHistory.candidate(candidate, for: displayedRequest, reading: reading,
+                                                   registered: reading == primary ? registeredSurfaces : []) else { return nil }
         return CandidateSelection(candidate: entry, context: displayedRequest.context, preeditKeys: displayedRequest.preeditKeys)
     }
     func choicesToLearn(_ learning: Learning) -> [CandidateSelection] {
         guard learning != .none else { return [] }
-        guard let ranges else { return activeChoice().map { [$0] } ?? [] }
+        let acceptDefault = learning == .confirmedByReturn
+        guard let ranges else { return activeChoice(acceptDefault: acceptDefault).map { [$0] } ?? [] }
         var context = ranges.original.context
         return ranges.parts.enumerated().compactMap { index, part in
             let displayed = index == ranges.active ? candidate : nil
-            let choice = displayed == nil ? part.learnedChoice : activeChoice(acceptDefault: learning == .confirmedSegment)
+            let choice = displayed == nil ? part.learnedChoice : activeChoice(acceptDefault: acceptDefault)
             // An earlier segment may have changed since this choice was displayed.
             defer { context += displayed ?? part.text }
             guard let choice else { return nil }
@@ -353,11 +368,15 @@ struct Composition {
 
     func choiceToPreferOnce(_ learning: Learning) -> LearnedCandidate? {
         guard learning != .none else { return nil }
-        if explicitlyChoseCandidate { return activeChoice()?.candidate }
+        if explicitlyChoseCandidate {
+            guard let choice = activeChoice(), !CandidateHistory.isLatinName(choice.candidate.text) else { return nil }
+            return choice.candidate
+        }
         guard let ranges, let index = ranges.parts.indices.reversed().first(where: {
             $0 != ranges.active && ranges.parts[$0].explicitlyChosen
         }) else { return nil }
-        return ranges.parts[index].learnedChoice?.candidate
+        guard let choice = ranges.parts[index].learnedChoice, !CandidateHistory.isLatinName(choice.candidate.text) else { return nil }
+        return choice.candidate
     }
     var displayedPrefix: String {
         guard let request = displayedRequest else { return "" }
@@ -400,7 +419,8 @@ struct Composition {
     }
 
     private func romanReading(finalize: Bool) -> (text: String, literalPrefix: String) {
-        Romaji.readingWithLiteralPrefix(roman, finalize: finalize, reuseSecondN: manualSecondNReuse ?? learnedSecondNReuse ?? false)
+        if roman.contains("&") { return (roman, roman) }
+        return Romaji.readingWithLiteralPrefix(roman, finalize: finalize, reuseSecondN: manualSecondNReuse ?? learnedSecondNReuse ?? false)
     }
 
     private mutating func updateLearnedReading(_ learnedReading: (String) -> String?) {
@@ -462,6 +482,16 @@ struct Composition {
 
     mutating func appendTrailingSymbol(_ punctuation: Character) -> Bool {
         guard textPrefix.count + roman.utf8.count + trailingSymbols.count < 512 else { return false }
+        // Keep a Latin pair editable as one token. Freezing the left side as
+        // kana here would lose its spelling when the next letter arrives.
+        if punctuation == "＆", trailingSymbols.isEmpty, editedPrefix == nil,
+           roman.allSatisfy(Self.isASCIILetter),
+           readingFromRomaji(finalize: true).contains(where: Self.isASCIILetter) {
+            roman.append("&")
+            resetReadingPreference()
+            resetPending()
+            return true
+        }
         trailingSymbols.append(punctuation)
         return true
     }
@@ -477,6 +507,11 @@ struct Composition {
         }
         resetPending()
         guard !isEmpty else { return }
+        if roman.contains("&") {
+            roman.removeLast()
+            resetReadingPreference()
+            return
+        }
         let source = latinCandidate
         var text = markedText
         text.removeLast()
@@ -515,7 +550,7 @@ struct Composition {
         guard let active = ranges?.original ?? displayedRequest ?? request else { return false }
         let ending = trailingSymbols
         var restored = Composition()
-        if active.alternateReading != nil || active.typoKeys != nil {
+        if active.alternateReading != nil || active.typoKeys != nil || roman.contains("&") {
             restored.editedPrefix = editedPrefix
             restored.textPrefix = textPrefix
             restored.roman = roman
@@ -707,7 +742,8 @@ struct Composition {
 
     mutating func finishConversion(_ completed: ConversionRequest, candidates results: [String],
                                    alternateCandidate: String? = nil, initialCorrections: [String] = [],
-                                   temporaryCandidate: String? = nil, supplements: Set<String> = []) -> Bool {
+                                   temporaryCandidate: String? = nil, supplements: Set<String> = [],
+                                   registered: Set<String> = []) -> Bool {
         guard request == completed else { return false }
         request = nil
         guard !results.isEmpty || ranges != nil else {
@@ -716,6 +752,7 @@ struct Composition {
         }
         displayedRequest = completed
         hasConversionResult = !results.isEmpty
+        registeredSurfaces = registered
         additions = supplements
         alternateCandidates = Set(alternateCandidate.map { [$0] } ?? [])
         var seen: Set<String> = []

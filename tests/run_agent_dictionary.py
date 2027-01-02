@@ -1,6 +1,7 @@
 """Exercise the bundled MCP server, CLI, store and ranking with synthetic fixtures.
 
 Pass the built app's Contents/MacOS/Sorekana executable as the first argument.
+Pass --coreml-only after the executable for the default 0.4.0 installer build.
 All dictionary data is stored in an isolated temporary directory.
 """
 import concurrent.futures
@@ -33,8 +34,9 @@ class MCP:
         self.process = subprocess.Popen([executable, "mcp", "serve"], env=env,
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         self.seq = 0
-        assert self.request("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
-                                           "clientInfo": {"name": "synthetic-test", "version": "1"}})["protocolVersion"] == "2025-11-25"
+        init = self.request("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
+                                           "clientInfo": {"name": "synthetic-test", "version": "1"}})
+        assert init["protocolVersion"] == "2025-11-25" and "weekly" in init["instructions"]
         self.process.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
         self.process.stdin.flush()
 
@@ -76,10 +78,13 @@ def test(executable, probe, env, assets):
         return json.loads(manage("rank", "けんとう", context, "検討", str(learned).lower()))
     try:
         tools = mcp.request("tools/list")["tools"]
-        assert {x["name"] for x in tools} == {"get_dictionary_spec", "get_import_status", "validate_dictionary",
+        assert {x["name"] for x in tools} == {"get_dictionary_spec", "get_import_status", "record_dictionary_check", "validate_dictionary",
                                               "preview_import", "import_dictionary", "evaluate_standard_conversion"}
         spec = mcp.call("get_dictionary_spec")
         assert spec["schema_version"] == 1 and spec["example"]["entries"]
+        assert any("weekly" in instruction for instruction in spec["instructions"])
+        def check_source(revision):
+            return mcp.call("record_dictionary_check", source_id=source, accepted_revision=revision)
         source = "synthetic-a"
         left = "前の行\n文脈を"
         checks = [{"reading": "さくせい", "surface": "作成"},
@@ -97,13 +102,19 @@ def test(executable, probe, env, assets):
         settings = assets / "settings.plist"
         settings.write_bytes(plistlib.dumps({"Model": "synthetic-unavailable"}))
         unavailable = mcp.call("evaluate_standard_conversion", items=checks[:1])["results"][0]
-        assert unavailable["assessment"] == "unavailable" and unavailable["rank"] is None
+        if sys.argv[2:] == ["--coreml-only"]:
+            # The bundled build ignores stale model preferences when upgrading.
+            assert unavailable == baseline[0]
+        else:
+            assert unavailable["assessment"] == "unavailable" and unavailable["rank"] is None
         settings.unlink()
         print("standard conversion:", [(r["surface"], r["rank"], r["assessment"]) for r in baseline])
         first = snapshot(source, 1, [entry("けんとう", "拳闘", 5, left),
                                       entry("けんとう", "健闘", 3)])
         state = status(source)
         assert state["status"] == "unregistered" and state["next_revision"] == 1
+        assert state["last_checked_at"] is None and state["next_check_at"] is None
+        assert check_source(1)["status"] == "not_authorized"
         inbox = Path(state["inbox"])
         assert mcp.call("validate_dictionary", snapshot=first)["status"] == "valid"
         variants = snapshot("synthetic-variants", 1, [entry("えーぴーあい", "API", 5), entry("えーぴーあい", "Api", 3),
@@ -143,6 +154,18 @@ def test(executable, probe, env, assets):
         assert manage("approve", import_id, "true") == "applied"
         assert status(source, import_id)["active_revision"] == 1
         db = assets / "agent-dictionaries" / "dictionary.sqlite3"
+        before = status(source)
+        assert before["last_updated_at"] == before["last_checked_at"] and before["last_updated_at"]
+        with sqlite3.connect(db) as conn:
+            conn.execute("UPDATE source_checks SET checked=checked-604800 WHERE source=?", (source,))
+        assert status(source)["next_check_at"] == before["last_checked_at"]
+        assert check_source(True)["status"] == "invalid"
+        assert check_source(2)["error"]["code"] == "stale_revision"
+        checked = check_source(1)
+        assert checked["status"] == "checked"
+        assert status(source)["last_checked_at"] == checked["last_checked_at"]
+        assert status(source)["last_updated_at"] == before["last_updated_at"]
+        assert status(source)["next_revision"] == 2
         with sqlite3.connect(db) as conn:
             persisted = [data for (data,) in conn.execute("SELECT data FROM entries")]
         assert any("拳闘" in data and '"long":' in data and left not in data and "前の行" not in data for data in persisted)
@@ -159,6 +182,7 @@ def test(executable, probe, env, assets):
         second = snapshot(source, 2, [entry("けんとう", "拳闘", 8, left), entry("けんとう", "見当")])
         next_item = preview(second)
         assert next_item["diff"] == {"added": 1, "updated": 1, "removed": 1, "unchanged": 0, "excluded": 0}
+        assert check_source(1)["error"]["code"] == "pending_import"
         assert not next_item["requires_review"]
         assert apply(next_item["import_id"])["status"] == "applied"
         assert preview(first)["status"] == "stale_revision"
@@ -184,6 +208,7 @@ def test(executable, probe, env, assets):
         assert manage("approve", other["import_id"], "true") == "applied"
         assert "謙答" in rank(left)
         manage("delete", source)
+        assert status(source)["last_checked_at"] is None
         assert rank(left) == ["検討", "謙答"]
         assert preview(snapshot(source, 5, []))["status"] == "not_authorized"
         # Competing previews are based on the same accepted revision; application must serialize.
@@ -204,6 +229,12 @@ def test(executable, probe, env, assets):
         assert all(left not in data for (data,) in records)
         assert subprocess.run([executable, "dictionary", "validate", outside], env=env,
                               stdout=subprocess.PIPE, check=True).returncode == 0
+        names = preview(snapshot("synthetic-names", 1, [entry("えくさえっじ", "ExaEdge", 1),
+                                                        entry("それかな", "Sorekana", 1),
+                                                        entry("こあえむえる", "Core ML", 1)]))
+        assert manage("approve", names["import_id"], "false") == "applied"
+        settings.write_bytes(plistlib.dumps({"CandidateLearning": "enabled"}))
+        assert manage("learn-names", "synthetic-names") == "passed"
         # Compare isolated store lookup costs and exercise 10,000-entry file import.
         print("active dictionary tests: passed")
         print("small dictionary lookup:", manage("measure", "けんとう", left, "検討", "false"))

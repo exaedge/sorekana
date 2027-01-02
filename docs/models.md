@@ -4,7 +4,7 @@
 
 ## Core ML
 
-v0.3.1のmacOS既定は `kanakanji-encdec-35m` のCore ML INT8。変換時のPythonとllama.cppは不要。 / The macOS v0.3.1 defaults to `kanakanji-encdec-35m` with Core ML INT8. No Python or llama.cpp is required at inference time for this model.
+v0.4.0のmacOS既定は `kanakanji-encdec-35m` のCore ML INT8。変換時のPythonとllama.cppは不要。 / The macOS v0.4.0 defaults to `kanakanji-encdec-35m` with Core ML INT8. No Python or llama.cpp is required at inference time for this model.
 
 ソースからビルドする場合は、[固定版](https://huggingface.co/yuuki14202028/kanakanji-encdec-35m/tree/91a8f2751d3313e63143edbf1055d47b620fab87) のファイルを `.local/models/kanakanji-encdec-35m-91a8f275/` に取得し、開発用Python 3.13の隔離環境で `torch==2.16.0`、`coremltools==9.0`、`safetensors==0.8.0` を用意する。下記で固定版のSHA-256を照合し、Encoder・Decoder、語彙、ライセンスを生成する。 / For a source build, obtain the pinned model files in the indicated local directory and install those dependencies in an isolated Python 3.13 environment. The following validates SHA-256 digests and creates the encoder, decoder, tokenizer and license notices.
 
@@ -17,33 +17,17 @@ sh macos/package.sh
 
 ## Requirements
 
-インストーラ版にはPython、推論ランタイム、従来のGGUFが付属する。CLIや別のGGUFモデルを使う場合は以下の手順で用意する。変換は端末内で実行する。 / The installer includes Python, the runtime, and the legacy GGUF. Follow this guide for the CLI or an additional GGUF model. Conversion runs on your Mac.
+macOSアプリはCore MLを使用します。Pythonとllama.cppはGGUFを使うCLI用です。 / The app uses Core ML. Python and llama.cpp are for the GGUF CLI.
 
 | 項目 / Component | 対応環境 / Requirement |
 | --- | --- |
 | Mac | Apple Silicon（arm64） |
 | CLI・GGUFモデル / CLI and GGUF models | Python 3.14推奨 / recommended、`llama-completion` from `llama.cpp` |
 | 入力ソースのビルド / Build tools | Icon Composer形式に対応したXcode / Xcode with Icon Composer support |
-| 入力ソースのビルド設定 / Input source deployment target | macOS 15.0 |
+| 入力ソースのビルド設定 / Input source deployment target | macOS 26.0 |
 | 変換を実機で検証した最古のバージョン / Earliest macOS version tested for conversion | macOS 27.2 |
 
-Core ML変換をmacOS 27.3で確認した。macOS 15での実機検証は未実施。 / Core ML conversion was tested on macOS 27.3. Testing on macOS 15 is pending.
-
-## Python runtime
-
-macOS 27.2でPython 3.14.10を使いCLIの変換と入力ソースの自己テストを確認した。入力ソースの既定は `/usr/bin/python3`。この検証機では3.9.6で、Python 3.9の上流サポートは2025年10月31日に終了した。 / CLI conversion and the input source self-test passed on macOS 27.2 with Python 3.14.10. The input source defaults to `/usr/bin/python3`, which was 3.9.6 on the test Mac. Upstream support for Python 3.9 ended on October 31, 2025. [Pythonのサポート状況 / Python version status](https://devguide.python.org/versions/)
-
-入力ソースで別途入れたPython 3.14を使うには、`python3.14` がターミナルで実行できる状態で、次を実行する。 / To use Python 3.14 in the input source, run the following once `python3.14` is available in your terminal.
-
-```sh
-settings="$HOME/Library/Application Support/Local-IME/settings.plist"
-mkdir -p "$(dirname "$settings")"
-if [ ! -f "$settings" ]; then
-  /usr/bin/plutil -create xml1 "$settings"
-fi
-python_path="$(python3.14 -c 'import sys; print(sys.executable)')" &&
-  /usr/bin/plutil -replace PythonExecutable -string "$python_path" "$settings"
-```
+macOS 27.3で開発版のCore ML変換を確認しました。 / Core ML conversion was tested on macOS 27.3 with a development build.
 
 ## Downloads and checksums
 
@@ -66,14 +50,14 @@ b266784179d9528b05762fa2b1721fddd9d928eddca3c4a8e6b10b6ead57dbdc  llama-b12974-b
 
 ## タイプミス判定（0.2.13以降） / Typo decisions (0.2.13 and later)
 
-v0.3.1の試用インストーラには8.6MのCore ML判定モデルと補正候補の生成に必要な拡張辞書を同梱する。ソースビルドでは `python3 tools/build_ja_lexicon.py` で辞書を生成する。重みと辞書データはGit管理外に置く。以下のローカル資材が揃っている場合、`macos/package.sh` がアプリに収録する。 / The v0.3.1 preview installer includes the 8.6M Core ML decision model and the extended dictionary required for candidate generation. For source builds, generate the dictionary with `python3 tools/build_ja_lexicon.py`. Model weights and dictionary data are kept outside Git. The build script embeds these local assets when available.
+v0.4.0の試用インストーラには8.6MのCore ML判定モデルと補正候補の生成に必要な拡張辞書を同梱する。ソースビルドでは `python3 tools/build_ja_lexicon.py` で辞書を生成する。重みと辞書データはGit管理外に置く。以下のローカル資材が揃っている場合、`macos/package.sh` がアプリに収録する。 / The v0.4.0 preview installer includes the 8.6M Core ML decision model and the extended dictionary required for candidate generation. For source builds, generate the dictionary with `python3 tools/build_ja_lexicon.py`. Model weights and dictionary data are kept outside Git. The build script embeds these local assets when available.
 
 - `.local/models/typo-decision-student-20261220/` — `student.mlpackage`, `tokenizer.bin`, `LICENSE`, `NOTICE.txt`
 - `.local/dictionaries/ja-lexicon/` — `words.sqlite3`, `NOTICE.txt`
 
 公開試用版の判定モデルはコンパイル済みで、モデル重みはソースリポジトリに含まれない。公開pkgを `pkgutil --expand-full` で展開し、ソースからビルドしたアプリの `Contents/Resources/` に配布物の `typo-decision/` ディレクトリをコピーして、アドホック署名をやり直せば、同じ判定資材を利用できる。 / The preview contains a compiled decision model. Model weights are outside the source repository. To reuse the same decision assets in a source build, expand the release package with `pkgutil --expand-full`, copy its entire `typo-decision/` directory into the built app’s `Contents/Resources/`, then reapply the ad hoc code signature.
 
-v0.3.1では通常変換と学習候補の後にタイプミス補正候補を追加し、判定モデルは補正候補内の順位付けに利用する。拡張辞書を用いると、判定モデルがない場合も補正候補の生成を利用できる。辞書のライセンス全文と加工内容は同梱の `ja-lexicon/NOTICE.txt` を参照。`SOREKANA_INCLUDE_DECISION=0` を指定したビルドでは判定モデルを同梱しない。 / Version 0.3.1 appends typo correction candidates after standard and learned candidates. The decision model ranks the correction suggestions. The dictionary supports correction candidate generation even without the decision model. See the bundled `ja-lexicon/NOTICE.txt` for its full license terms and modifications. Set `SOREKANA_INCLUDE_DECISION=0` to omit the model from a source build.
+v0.4.0では通常変換と学習候補の後にタイプミス補正候補を追加し、判定モデルは補正候補内の順位付けに利用する。拡張辞書を用いると、判定モデルがない場合も補正候補の生成を利用できる。辞書のライセンス全文と加工内容は同梱の `ja-lexicon/NOTICE.txt` を参照。`SOREKANA_INCLUDE_DECISION=0` を指定したビルドでは判定モデルを同梱しない。 / Version 0.3.1 appends typo correction candidates after standard and learned candidates. The decision model ranks the correction suggestions. The dictionary supports correction candidate generation even without the decision model. See the bundled `ja-lexicon/NOTICE.txt` for its full license terms and modifications. Set `SOREKANA_INCLUDE_DECISION=0` to omit the model from a source build.
 
 ## CLIで試す
 
@@ -87,21 +71,3 @@ printf '%s\n' 'へんかんのてすと' |
 ```
 
 この例は `.local/runtime/` または `PATH` に `llama-completion` がある構成で動作する。別の場所を使うときは `--runner` に実行ファイルのパスを指定し、ランタイムの同梱ライブラリも一緒に置く。`--model` はモデルに合うプロンプトと出力処理を選び、`--weights` は読み込むファイルを指定する。別のモデル系統を追加するには、その形式に対応するモデル設定とランタイムが必要になる。 [ランタイムの配置](#downloads-and-checksums)
-
-## macOSの入力ソースで使う
-
-Sorekanaが登録済みのMacで、同じGGUFを `~/Library/Application Support/Local-IME/models/` に置く。上の `weights` を設定したターミナルで実行する。`cp -n` は同名のモデルファイルがあるときに上書きを避ける。
-
-```sh
-assets="$HOME/Library/Application Support/Local-IME"
-mkdir -p "$assets/models"
-cp -n "$weights" "$assets/models/"
-```
-
-1. `runtime/` に `llama-completion` とその同梱ライブラリがあることを確認する。`models/` では表のファイル名を使う。
-2. 入力メニューでSorekanaを選び、「Sorekana 設定…」または「それかな 設定…」を開く。
-3. モデルを選んで保存し、テキスト欄で `henkan'notesuto` と入力してSpaceで変換する。設定は次の変換から反映される。
-
-「表示言語」はSorekanaの画面表示を切り替える設定で、モデル選択とは独立している。 / Use Display language to change the interface labels. Model selection is a separate setting.
-
-入力ソースを初めて追加する場合は、macOSの導入手順も参照する。 [macOSでの導入](../README.md#自分のmacで使う場合)

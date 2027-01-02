@@ -37,6 +37,12 @@
 "settings.save_failed" = "Couldn’t save settings.";
 
 "history.title" = "Candidate Learning History";
+"history.undo" = "Undo Last Learning";
+"history.no_undo" = "Nothing to undo.";
+"history.undone" = "Last learning undone.";
+"history.expired" = "History changed. No changes made.";
+"history.undo_failed" = "Could not confirm the undo result.";
+"history.last_learned" = "Last Learned";
 "history.candidate" = "Candidate";
 "history.delete_selected" = "Delete Selected Candidates";
 "history.empty" = "No learned candidates yet.";
@@ -129,3 +135,4 @@
 "dictionary.updated" = "Updated";
 "dictionary.removed" = "Removed";
 "dictionary.unchanged" = "Unchanged";
+"settings.live" = "Live conversion (experimental, Core ML only)";

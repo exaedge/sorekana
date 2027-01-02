@@ -3,6 +3,16 @@ import Foundation
 // The bundled native executable serves both the CLI and MCP entry points without starting InputMethodKit.
 enum AgentDictionaryCommands {
     private static let supportedProtocols = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"]
+    private static let weeklyGuidance = """
+        After the first approved import, offer weekly dictionary updates once per source. Only with explicit user consent,
+        confirm the source scope and weekday and schedule a weekly check using the agent's scheduler. If unavailable,
+        offer a check on the next connection when get_import_status.next_check_at is due (or unknown for an existing source).
+        Respect opt-outs and remember proposals locally. Never assume automatic import authorizes reading data.
+        Skip disabled sources and track pending imports first. Check only authorized user-authored changes since your last
+        successful scan. If nothing changed, call record_dictionary_check with source_id and accepted_revision from
+        get_import_status. Never record failed or incomplete scans. For changes, submit a complete snapshot retaining
+        prior entries. Advance your source cursor only after checked or applied. Sorekana does not schedule jobs itself.
+        """
     private static func resource(_ name: String) throws -> Any {
         guard let url = Bundle.main.url(forResource: name, withExtension: "json") else { throw DictionaryFailure("missing_specification") }
         return try DictionaryJSON.object(Data(contentsOf: url))
@@ -12,6 +22,7 @@ enum AgentDictionaryCommands {
          "example": try resource("AgentDictionaryExample"), "inline_limit_bytes": AgentDictionarySnapshot.inlineLimit,
          "file_limit_bytes": AgentDictionarySnapshot.fileLimit, "entry_limit": 10_000,
          "instructions": [
+            weeklyGuidance,
             "Extract only user-authored text from sources explicitly selected by the user. Do not include quoted material, other authors, assistant output, secrets, or duplicate messages.",
             "Prioritize specialized abbreviations, hard-to-convert proper names, personal spellings, established compounds and ambiguous homophones. Frequency alone is insufficient. Check plausible entries with evaluate_standard_conversion in batches of up to 20, first without context and, for ambiguous words, with a short representative preceding context. Prefer meaningful terms missing from standard candidates or ranked low. Ordinary words and common surnames that reliably rank first or near the top are lower priority and may be omitted unless a personal preference or ambiguity warrants them. Do not exclude all surnames or use a fixed quota; unavailable evaluations are not evidence of a missing candidate.",
             "Use verified hiragana readings, exact observed surface strings, observed counts, and last observed dates (null if unknown). Never invent counts, readings or dates. Review case variants with the same reading for intentional spellings; preserve distinct observed forms and do not merge their counts or silently normalize case. Review quality.case_variant_groups in validate_dictionary or preview_import before submitting.",
@@ -41,7 +52,8 @@ enum AgentDictionaryCommands {
         return [
             ["name": "get_dictionary_spec", "description": "Get the machine-readable Sorekana personal dictionary format, extraction instructions and sample.", "inputSchema": schema(), "annotations": ["readOnlyHint": true]],
             ["name": "evaluate_standard_conversion", "description": "Check the target spelling's 1-based rank with the currently selected conversion model and its ordinary dictionary additions, excluding personalized learning, personal dictionaries, typo candidates and keyboard-form rows. A missing rank differs from an unavailable evaluation. Use short individual terms rather than messages.", "inputSchema": schema(["items": ["type": "array", "minItems": 1, "maxItems": 20, "items": evaluationItem]], required: ["items"]), "annotations": ["readOnlyHint": true]],
-            ["name": "get_import_status", "description": "Get status, latest accepted revision, active revision and local inbox for a known or proposed source. Optionally specify the import ID.", "inputSchema": schema(["source_id": str, "import_id": str], required: ["source_id"]), "annotations": ["readOnlyHint": true]],
+            ["name": "get_import_status", "description": "Get status, latest accepted revision, active revision and local inbox for a known or proposed source. Optionally specify the import ID. Returns last_checked_at, last_updated_at and next_check_at in UTC or null.", "inputSchema": schema(["source_id": str, "import_id": str], required: ["source_id"]), "annotations": ["readOnlyHint": true]],
+            ["name": "record_dictionary_check", "description": "Record a completed no-change check for one authorized source. Pass its accepted_revision from get_import_status. No new revision or entry changes.", "inputSchema": schema(["source_id": str, "accepted_revision": ["type": "integer", "minimum": 1, "maximum": 2147483647]], required: ["source_id", "accepted_revision"]), "annotations": ["readOnlyHint": false, "destructiveHint": false]],
             ["name": "validate_dictionary", "description": "Validate a dictionary snapshot or local inbox JSON file and return machine-readable errors. No dictionary entries are written.", "inputSchema": input],
             ["name": "preview_import", "description": "Validate and stage an immutable source snapshot. Returns import_id and addition, update, removal and exclusion counts. No active dictionary change.", "inputSchema": input],
             ["name": "import_dictionary", "description": "Apply a prepared source import or submit it for user confirmation in Sorekana. Respects per-source automatic updates and is idempotent.", "inputSchema": schema(["import_id": str], required: ["import_id"]), "annotations": ["idempotentHint": true]]
@@ -102,6 +114,11 @@ enum AgentDictionaryCommands {
             try requireKeys(args, required: ["source_id"], optional: ["import_id"])
             guard let id = args["source_id"] as? String, args["import_id"] == nil || args["import_id"] is String else { throw DictionaryFailure("invalid_arguments") }
             return try store.status(id, importID: args["import_id"] as? String)
+        case "record_dictionary_check":
+            try requireKeys(args, required: ["source_id", "accepted_revision"])
+            guard let id = args["source_id"] as? String else { throw DictionaryFailure("invalid_arguments") }
+            let revision = try AgentDictionarySnapshot.integer(args["accepted_revision"], 1...2_147_483_647, "/accepted_revision")
+            return try store.recordCheck(id, accepted: revision)
         case "validate_dictionary", "preview_import":
             guard args.count == 1 else { throw DictionaryFailure("invalid_arguments") }
             let object: Any
@@ -150,7 +167,7 @@ enum AgentDictionaryCommands {
                     protocolVersion = version
                     response["result"] = ["protocolVersion": version, "capabilities": ["tools": [:]],
                                           "serverInfo": ["name": "sorekana-dictionary", "version": "1.0.0"],
-                                          "instructions": "Call get_dictionary_spec before generating or importing a personal dictionary."]
+                                          "instructions": "Call get_dictionary_spec before generating or importing a personal dictionary. " + weeklyGuidance]
                 case "ping": response["result"] = [:] as [String: Any]
                 case "tools/list":
                     guard protocolVersion != nil else { throw DictionaryFailure("not_initialized") }

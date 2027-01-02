@@ -1,3 +1,4 @@
+import Accelerate
 import CoreML
 import Foundation
 
@@ -215,6 +216,12 @@ final class NativeConversion {
             return rank { Float(pointer[offset + $0 * stride]) }
         case .float32:
             let pointer = logits.dataPointer.assumingMemoryBound(to: Float.self)
+            if width == 1 && stride == 1 {
+                var score: Float = 0
+                var index: vDSP_Length = 0
+                vDSP_maxvi(pointer + offset, 1, &score, &index, 12288)
+                return score.isFinite ? [(Int(index), Float(0))] : []
+            }
             return rank { pointer[offset + $0 * stride] }
         default: throw ConversionError.unavailable
         }
@@ -247,13 +254,14 @@ final class NativeConversion {
         return result
     }
 
-    func candidates(_ prepared: Prepared, width: Int) throws -> [String] {
+    func candidates(_ prepared: Prepared, width: Int, cancelled: () -> Bool = { false }) throws -> [String] {
         var logits = prepared.logits
         var past = prepared.past
         var cross = prepared.cross
         var hypotheses = [Hypothesis()]
         let limit = min(384 - past.shape[3].intValue, max(64, min(128, prepared.reading.unicodeScalars.count * 2)))
         for _ in 0..<limit {
+            if cancelled() { throw CancellationError() }
             var choices: [Choice] = []
             for (parent, hypothesis) in hypotheses.enumerated() {
                 if hypothesis.finished {

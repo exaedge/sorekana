@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "source_id": "example.personal-chat",
-  "revision": 1,
-  "generated_on": "2026-12-20",
+  "revision": 2,
+  "generated_on": "2026-12-27",
   "entries": [
     {
       "reading": "けんとう",
@@ -37,6 +37,42 @@
       "last_seen": "2026-12-19",
       "contexts": [
         { "left_context": "実行条件。\n", "count": 2, "last_seen": "2026-12-19" }
+      ]
+    },
+    {
+      "reading": "それかな",
+      "surface": "Sorekana",
+      "count": 1,
+      "last_seen": null,
+      "contexts": [
+        { "left_context": "入力ソフトの", "count": 1, "last_seen": null }
+      ]
+    },
+    {
+      "reading": "えくさえっじ",
+      "surface": "ExaEdge",
+      "count": 1,
+      "last_seen": null,
+      "contexts": [
+        { "left_context": "開発元の", "count": 1, "last_seen": null }
+      ]
+    },
+    {
+      "reading": "こあえむえる",
+      "surface": "Core ML",
+      "count": 1,
+      "last_seen": null,
+      "contexts": [
+        { "left_context": "推論には", "count": 1, "last_seen": null }
+      ]
+    },
+    {
+      "reading": "あっぷるしりこん",
+      "surface": "Apple Silicon",
+      "count": 1,
+      "last_seen": null,
+      "contexts": [
+        { "left_context": "対応機種は", "count": 1, "last_seen": null }
       ]
     }
   ]

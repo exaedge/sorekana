@@ -35,7 +35,8 @@ def controller_for_test(source):
     source = replace_once(source, "let client = client() else { clear(); return }",
                           "let client = probe ?? client() else { clear(); return }")
     source = replace_once(source, "candidate: LocalConversion.PrimaryResult?", "candidate: String?")
-    source = replace_once(source, "let alternatives = (try? LocalConversion.groupedAlternatives(for: request.modelReading, context: request.context, after: candidate)) ?? (words: [], dictionary: Set<String>())",
+    source = replace_once(source,
+                          "let alternatives = (try? LocalConversion.groupedAlternatives(for: request.modelReading, context: request.context, after: candidate)) ?? (words: [], dictionary: Set<String>())",
                           "let alternatives = (words: [candidate], dictionary: Set<String>())")
     source = replace_once(source, "let alternateCandidates = (try? LocalConversion.alternateAlternatives(after: candidate)) ?? []",
                           "let alternateCandidates: [String] = []")

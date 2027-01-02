@@ -9,7 +9,7 @@
 	<key>CFBundleExecutable</key>
 	<string>Sorekana</string>
 	<key>CFBundleIconFile</key>
-	<string>SorekanaPreview.icns</string>
+	<string>Sorekana.icns</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.exaedge.inputmethod.local-ime</string>
 	<key>CFBundleName</key>
@@ -17,9 +17,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.3.8</string>
+	<string>0.4.0</string>
 	<key>CFBundleVersion</key>
-	<string>54</string>
+	<string>63</string>
 	<key>ComponentInputModeDict</key>
 	<dict>
 		<key>tsInputModeListKey</key>
@@ -56,7 +56,7 @@
 	<key>InputMethodServerControllerClass</key>
 	<string>LocalIMEController</string>
 	<key>LSMinimumSystemVersion</key>
-	<string>15.0</string>
+	<string>26.0</string>
 	<key>LSUIElement</key>
 	<true/>
 	<key>TISInputSourceID</key>

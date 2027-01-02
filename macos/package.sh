@@ -21,7 +21,26 @@ trap 'exit 1' HUP INT TERM
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 /usr/bin/plutil -lint "$source_dir/Info.plist" >&2
 cp "$source_dir/Info.plist" "$app/Contents/Info.plist"
-cp "$project/ime.py" "$project/LICENSE" "$project/THIRD_PARTY_NOTICES.md" "$app/Contents/Resources/"
+# Keep Apple's increasing CFBundleVersion independent of the visible Git revision.
+# A source archive can supply the full commit SHA from its build environment.
+if [ -n "${SOREKANA_SOURCE_SHA:-}" ]; then
+    printf '%s\n' "$SOREKANA_SOURCE_SHA" | grep -Eq '^[0-9a-f]{40}$' || exit 1
+    revision="$(printf '%.12s' "$SOREKANA_SOURCE_SHA")"
+elif [ -e "$project/.git" ]; then
+    revision="$(git -C "$project" rev-parse --short=12 HEAD)"
+    if [ -n "$(git -C "$project" status --porcelain --untracked-files=normal -- macos ime.py)" ]; then
+        revision="$revision-dirty"
+    fi
+else
+    revision=local
+fi
+/usr/bin/plutil -insert SorekanaGitRevision -string "$revision" "$app/Contents/Info.plist"
+set --
+if [ "${SOREKANA_LEGACY_GGUF:-0}" = 0 ]; then
+    set -- -D COREML_ONLY
+else
+    cp "$project/ime.py" "$app/Contents/Resources/ime.py"
+fi
 cp "$source_dir/Resources/ExaEdgeLogo.svg" "$app/Contents/Resources/ExaEdgeLogo.svg"
 cp "$source_dir/Resources/AgentDictionarySchema.json" "$source_dir/Resources/AgentDictionaryExample.json" "$app/Contents/Resources/"
 for locale in en ja; do
@@ -86,7 +105,7 @@ if [ "${SOREKANA_INCLUDE_DECISION:-1}" = 1 ] && [ -d "$decision" ]; then
 fi
 
 sdk="$(xcrun --sdk macosx --show-sdk-path)"
-xcrun --sdk macosx swiftc -O -warnings-as-errors -sdk "$sdk" -target "arm64-apple-macos$minimum_macos" \
+xcrun --sdk macosx swiftc "$@" -O -warnings-as-errors -sdk "$sdk" -target "arm64-apple-macos$minimum_macos" \
     -module-cache-path "$package_root/.swift-module-cache" \
     "$source_dir/Composition.swift" "$source_dir/Conversion.swift" "$source_dir/NativeConversion.swift" "$source_dir/CandidateHistory.swift" "$source_dir/TypoDecision.swift" "$source_dir/CandidatePanel.swift" \
     "$source_dir/CandidateReports.swift" "$source_dir/CandidateReportWindow.swift" \

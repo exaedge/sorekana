@@ -82,7 +82,7 @@ struct AgentDictionarySnapshot: Codable {
         guard let result = value as? [String: Any], Set(result.keys) == keys else { throw DictionaryFailure("invalid_fields", path) }
         return result
     }
-    private static func integer(_ value: Any?, _ range: ClosedRange<Int>, _ path: String) throws -> Int {
+    static func integer(_ value: Any?, _ range: ClosedRange<Int>, _ path: String) throws -> Int {
         guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
               let result = Int(exactly: number.doubleValue), range.contains(result) else { throw DictionaryFailure("invalid_integer", path) }
         return result
@@ -289,6 +289,10 @@ final class AgentDictionaryStore {
                         previous INTEGER NOT NULL DEFAULT -1, deleted INTEGER NOT NULL DEFAULT 0)
                     """)
                 try db.run("""
+                    CREATE TABLE IF NOT EXISTS source_checks (
+                        source TEXT PRIMARY KEY, checked INTEGER NOT NULL, updated INTEGER)
+                    """)
+                try db.run("""
                     CREATE TABLE IF NOT EXISTS submissions (
                         id TEXT PRIMARY KEY, source TEXT NOT NULL, revision INTEGER NOT NULL, status TEXT NOT NULL,
                         digest TEXT NOT NULL, base_accepted INTEGER NOT NULL, base_active INTEGER NOT NULL,
@@ -385,6 +389,36 @@ final class AgentDictionaryStore {
         try db.run("UPDATE submissions SET status='expired' WHERE status IN ('ready','needs_review') AND created < unixepoch()-604800")
         try db.run("DELETE FROM entries WHERE submission IN (SELECT id FROM submissions WHERE status='expired')")
     }
+    // Server time only. Checking an unchanged source must not consume a revision.
+    func recordCheck(_ id: String, accepted: Int) throws -> [String: Any] {
+        guard AgentDictionarySnapshot.validSource(id) else { throw DictionaryFailure("invalid_source") }
+        return try db.transaction {
+            guard let current = try source(id), current.enabled, !current.deleted, current.accepted > 0 else {
+                throw DictionaryFailure("not_authorized")
+            }
+            guard current.accepted == accepted else { throw DictionaryFailure("stale_revision") }
+            guard try pending(id).isEmpty else { throw DictionaryFailure("pending_import") }
+            try db.run("""
+                INSERT INTO source_checks(source,checked) VALUES (?,unixepoch())
+                ON CONFLICT(source) DO UPDATE SET checked=excluded.checked
+                """, [id])
+            var result: [String: Any] = ["source_id": id, "status": "checked"]
+            try addCheckDates(id, to: &result)
+            return result
+        }
+    }
+
+    private func addCheckDates(_ id: String, to result: inout [String: Any]) throws {
+        let row = try db.run("SELECT checked,updated FROM source_checks WHERE source=?", [id]).first
+        let formatter = ISO8601DateFormatter()
+        let checked = row.flatMap { Double($0[0]) }.map { Date(timeIntervalSince1970: $0) }
+        let updated = row.flatMap { Double($0[1]) }.map { Date(timeIntervalSince1970: $0) }
+        result["last_checked_at"] = checked.map(formatter.string(from:)) as Any? ?? NSNull()
+        result["last_updated_at"] = updated.map(formatter.string(from:)) as Any? ?? NSNull()
+        let next = checked?.addingTimeInterval(7 * 86400)
+        result["next_check_at"] = next.map(formatter.string(from:)) as Any? ?? NSNull()
+    }
+
     func status(_ id: String, importID: String? = nil) throws -> [String: Any] {
         try db.transaction { try expirePending() }
         guard AgentDictionarySnapshot.validSource(id) else { throw DictionaryFailure("invalid_source") }
@@ -394,6 +428,7 @@ final class AgentDictionaryStore {
                                     "automatic": current?.automatic ?? false, "enabled": current?.enabled ?? false,
                                     "accepted_revision": current?.accepted ?? 0, "active_revision": current?.active ?? 0,
                                     "next_revision": max(current?.accepted ?? 0, latestSubmitted) + 1, "inbox": inbox.path]
+        try addCheckDates(id, to: &result)
         result["pending"] = try pending(id).map { ["import_id": $0.id, "revision": $0.revision, "status": $0.status] as [String: Any] }
         if let importID {
             guard let item = try submission(importID), item.source == id else { throw DictionaryFailure("unknown_import") }
@@ -475,6 +510,10 @@ final class AgentDictionaryStore {
                 try db.run("UPDATE sources SET previous=active,active=?,accepted=?,automatic=? WHERE id=?",
                            [String(item.revision), String(item.revision), (automatic ?? current.automatic) ? "1" : "0", item.source])
                 try db.run("UPDATE submissions SET status='applied' WHERE id=?", [id])
+                try db.run("""
+                    INSERT INTO source_checks(source,checked,updated) VALUES (?,unixepoch(),unixepoch())
+                    ON CONFLICT(source) DO UPDATE SET checked=excluded.checked,updated=excluded.updated
+                    """, [item.source])
                 // Keep only the current/previous accepted data and discard superseded pending payloads.
                 try db.run("UPDATE submissions SET status='expired' WHERE source=? AND id<>? AND status IN ('ready','needs_review')", [item.source, id])
                 try db.run("DELETE FROM entries WHERE submission IN (SELECT id FROM submissions WHERE source=? AND revision NOT IN (?,?))",
@@ -507,6 +546,7 @@ final class AgentDictionaryStore {
             try db.run("UPDATE sources SET active=0,previous=-1,enabled=0,automatic=0,deleted=1 WHERE id=?", [id])
             try db.run("UPDATE submissions SET status='expired' WHERE source=? AND status IN ('ready','needs_review')", [id])
             try db.run("DELETE FROM entries WHERE submission IN (SELECT id FROM submissions WHERE source=?)", [id])
+            try db.run("DELETE FROM source_checks WHERE source=?", [id])
             try db.run("DELETE FROM exclusions WHERE source=?", [id])
         }
     }
@@ -515,9 +555,25 @@ final class AgentDictionaryStore {
         else { try db.run("DELETE FROM exclusions WHERE source=? AND reading=? AND surface=?", [id, reading, surface]) }
     }
 
-    struct Ranking { let candidates: [String]; let hasPreference: Bool }
+    static func isRegistered(reading: String, surface: String) -> Bool {
+        guard let store = try? AgentDictionaryStore(readOnly: true) else { return false }
+        let rows = try? store.db.run("""
+            SELECT 1 FROM entries e JOIN submissions i ON i.id=e.submission
+            JOIN sources s ON s.id=i.source AND s.active=i.revision AND s.enabled=1 AND s.deleted=0
+            WHERE e.reading=?1 AND e.surface=?2 AND NOT EXISTS (
+                SELECT 1 FROM exclusions x WHERE x.source=s.id AND x.reading=e.reading AND x.surface=e.surface
+            ) LIMIT 1
+            """, [reading, surface])
+        return rows?.isEmpty == false
+    }
+
+    struct Ranking {
+        let candidates: [String]
+        let hasPreference: Bool
+        let registered: Set<String>
+    }
     static func rank(reading: String, context: String, ordinary: [String], learned: Bool) -> Ranking {
-        let unchanged = Ranking(candidates: ordinary, hasPreference: learned)
+        let unchanged = Ranking(candidates: ordinary, hasPreference: learned, registered: [])
         guard !reading.isEmpty, let directory = try? directory(),
               FileManager.default.fileExists(atPath: directory.appendingPathComponent("dictionary.sqlite3").path),
               let store = try? AgentDictionaryStore(readOnly: true) else { return unchanged }
@@ -563,7 +619,8 @@ final class AgentDictionaryStore {
         var seen = Set<String>()
         let ranked = rows.map { $0[0] }
         let combined = (preferred.map { [$0] } ?? []) + ordinary + ranked
-        return Ranking(candidates: combined.filter { seen.insert($0).inserted }, hasPreference: learned || preferred != nil)
+        return Ranking(candidates: combined.filter { seen.insert($0).inserted }, hasPreference: learned || preferred != nil,
+                       registered: Set(ranked))
     }
 
 }

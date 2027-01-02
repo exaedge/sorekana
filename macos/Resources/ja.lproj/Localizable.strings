@@ -37,6 +37,12 @@
 "settings.save_failed" = "設定を保存できませんでした。";
 
 "history.title" = "候補の学習履歴";
+"history.undo" = "直前の学習を取り消す";
+"history.no_undo" = "取り消せる学習はありません。";
+"history.undone" = "直前の学習を取り消しました。";
+"history.expired" = "履歴が変わったため、取り消しを中止しました。";
+"history.undo_failed" = "取り消し結果を確認できませんでした。";
+"history.last_learned" = "最終学習日時";
 "history.candidate" = "候補";
 "history.delete_selected" = "選んだ候補を削除";
 "history.empty" = "学習した候補はありません。";
@@ -103,22 +109,22 @@
 "dictionary.approve" = "承認";
 "dictionary.reject" = "拒否";
 "dictionary.exclude" = "候補を除外";
-"dictionary.rollback" = "前の版に戻す…";
+"dictionary.rollback" = "前のバージョンに戻す…";
 "dictionary.remove" = "辞書を削除…";
 "dictionary.source" = "辞書";
-"dictionary.revision" = "版";
+"dictionary.revision" = "辞書バージョン";
 "dictionary.count" = "件数";
 "dictionary.last_seen" = "最終使用日";
 "dictionary.excluded" = "除外";
 "dictionary.operation_failed" = "操作に失敗しました。";
-"dictionary.active" = "使用中の版";
+"dictionary.active" = "使用中のバージョン";
 "dictionary.pending" = "確認待ち";
 "dictionary.summary" = "使用中 %ld / 最新受入 %ld　表示 %ld件";
 "dictionary.diff" = "追加 %ld　更新 %ld　削除 %ld　除外 %ld";
 "dictionary.empty" = "個人辞書がありません。JSONの取り込みまたはMCP設定から登録できます。";
-"dictionary.approve_question" = "この辞書の版を取り込みますか？";
+"dictionary.approve_question" = "このバージョンの辞書を取り込みますか？";
 "dictionary.confirm" = "実行";
-"dictionary.rollback_question" = "この辞書を前の版に戻しますか？ 自動更新は停止します。";
+"dictionary.rollback_question" = "この辞書を前のバージョンに戻しますか？ 自動更新は停止します。";
 "dictionary.delete_question" = "この辞書を削除しますか？";
 "dictionary.include" = "候補の除外を解除";
 "dictionary.copied" = "MCP設定をコピーしました。";
@@ -129,3 +135,4 @@
 "dictionary.updated" = "更新";
 "dictionary.removed" = "削除";
 "dictionary.unchanged" = "同一";
+"settings.live" = "ライブ変換（試験版・Core MLのみ）";

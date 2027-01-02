@@ -18,6 +18,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     private let theme = NSPopUpButton()
     private let keyColor = NSColorWell()
     private let baseColor = NSColorWell()
+    private let live = NSButton(checkboxWithTitle: InterfaceLanguage.current.text("settings.live"), target: nil, action: nil)
     private let learning = NSButton(checkboxWithTitle: InterfaceLanguage.current.text("settings.enable_learning"), target: nil, action: nil)
     private let historyButton = NSButton(title: InterfaceLanguage.current.text("settings.open_history"), target: nil, action: nil)
     private lazy var history = CandidateHistoryWindow()
@@ -28,7 +29,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     private lazy var reports = CandidateReportWindow()
     private let status = NSTextField(wrappingLabelWithString: "")
     private var savedPreferences: [String: String] = [:]
-    private var preferenceControls: [NSControl] { [language, model, number, period, comma, candidateFontScale, theme, keyColor, baseColor, learning, reportPrompts] }
+    private var preferenceControls: [NSControl] { [language, model, number, period, comma, candidateFontScale, theme, keyColor, baseColor, learning, live, reportPrompts] }
 
     @MainActor
     static func openFromInputMenu() {
@@ -45,9 +46,14 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         configuration.createsNewApplicationInstance = true
         configuration.activates = true
         configuration.addsToRecentItems = false
+        var environment: [String: String] = [:]
         if let assets = ProcessInfo.processInfo.environment["LOCAL_IME_ASSETS"] {
-            configuration.environment = ["LOCAL_IME_ASSETS": assets]
+            environment["LOCAL_IME_ASSETS"] = assets
         }
+        if let port = LearningUndoChannel.start() {
+            environment[LearningUndoChannel.environmentKey] = port
+        }
+        configuration.environment = environment
         NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { application, error in
             DispatchQueue.main.async {
                 launchingSettings = false
@@ -65,7 +71,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
 
     init() {
         let minimumWidth: CGFloat = 440
-        let height: CGFloat = CandidateReports.isAvailable ? 584 : 560
+        let height: CGFloat = CandidateReports.isAvailable ? 616 : 592
         let padding: CGFloat = 24
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: minimumWidth, height: height),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -123,7 +129,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         reportControls.spacing = 12
         dictionaryButton.target = self
         dictionaryButton.action = #selector(showAgentDictionary(_:))
-        let options = NSStackView(views: CandidateReports.isAvailable ? [learningControls, reportControls, dictionaryButton] : [learningControls, dictionaryButton])
+        let options = NSStackView(views: CandidateReports.isAvailable ? [live, learningControls, reportControls, dictionaryButton] : [live, learningControls, dictionaryButton])
         options.orientation = .vertical
         options.alignment = .leading
         options.spacing = 8
@@ -137,8 +143,10 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         let buttons = NSStackView(views: [closeButton])
         let versionLabel = NSTextField(labelWithString: "")
         if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
-           let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
-            versionLabel.stringValue = String.localizedStringWithFormat(InterfaceLanguage.current.text("settings.version"), version, build)
+           let build = Bundle.main.object(forInfoDictionaryKey: "SorekanaGitRevision") as? String {
+            versionLabel.stringValue = String.localizedStringWithFormat(
+                InterfaceLanguage.current.text("settings.version"), version, String(build.prefix(7))
+            )
         }
         versionLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         versionLabel.textColor = .secondaryLabelColor
@@ -258,6 +266,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         select(settings["CommaStyle"] ?? "japanese", in: comma)
         select(String(CandidateFontScale(settings: settings).rawValue), in: candidateFontScale)
         displayPalette(settings)
+        live.state = settings["LiveConversion"] == "enabled" ? .on : .off
         learning.state = settings["CandidateLearning"] == "enabled" ? .on : .off
         reportPrompts.state = settings[CandidateReports.promptSetting] == "enabled" ? .on : .off
     }
@@ -274,6 +283,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
                       ("NumberWidth", number), ("PeriodStyle", period), ("CommaStyle", comma),
                       (CandidateFontScale.setting, candidateFontScale), (CandidateTheme.setting, theme)]
         var preferences = ["CandidateLearning": learning.state == .on ? "enabled" : "disabled"]
+        preferences["LiveConversion"] = live.state == .on ? "enabled" : "disabled"
         if CandidateReports.isAvailable {
             preferences[CandidateReports.promptSetting] = reportPrompts.state == .on ? "enabled" : "disabled"
         }
@@ -300,7 +310,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         let preferences = selectedPreferences()
         let changes = preferences.filter { savedPreferences[$0.key] != $0.value }
         guard !changes.isEmpty else { return }
-        let typingStyleChanged = ["NumberWidth", "PeriodStyle", "CommaStyle"].contains { changes[$0] != nil }
+        let typingStyleChanged = ["NumberWidth", "PeriodStyle", "CommaStyle", "LiveConversion"].contains { changes[$0] != nil }
         let savedStatus = typingStyleChanged ? "settings.saved_reselect_input_source" : "settings.saved"
         do {
             try LocalConversion.saveSettings(changes)
@@ -327,29 +337,52 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     }
 }
 
-private final class CandidateHistoryWindow: NSWindowController, NSTableViewDataSource, NSTableViewDelegate {
+private final class CandidateHistoryWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate {
+    private let recent = NSTextField(labelWithString: "")
+    private let undoButton = NSButton(title: InterfaceLanguage.current.text("history.undo"), target: nil, action: nil)
+    private var displayedID: UUID?
+    private var revision = 0
+    private let requests = DispatchQueue(label: "Local-IME.history-controls")
     private let table = NSTableView()
     private let status = NSTextField(labelWithString: "")
     private let deleteButton = NSButton(title: InterfaceLanguage.current.text("history.delete_selected"), target: nil, action: nil)
-    private var entries: [LearnedCandidate] = []
+    private var readingOrder: [CandidateHistory.HistoryEntry] = []
+    private var entries: [CandidateHistory.HistoryEntry] = []
+    private let dateTime: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.setLocalizedDateFormatFromTemplate("yyyyMMddHHmmss")
+        return formatter
+    }()
+    private let legacyDate: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.setLocalizedDateFormatFromTemplate("yyyyMMdd")
+        return formatter
+    }()
 
     init() {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 330),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 610, height: 390),
                               styleMask: [.titled], backing: .buffered, defer: false)
         super.init(window: window)
+        window.delegate = self
         window.title = InterfaceLanguage.current.text("history.title")
         window.isReleasedWhenClosed = false
 
         for (id, title) in [("reading", InterfaceLanguage.current.text("common.reading")),
-                            ("candidate", InterfaceLanguage.current.text("history.candidate"))] {
+                            ("candidate", InterfaceLanguage.current.text("history.candidate")),
+                            ("recent", InterfaceLanguage.current.text("history.last_learned"))] {
             let column = NSTableColumn(identifier: .init(id))
             column.title = title
-            column.width = 190
+            column.width = id == "recent" ? 204 : 172
+            if id != "candidate" {
+                column.sortDescriptorPrototype = NSSortDescriptor(key: id, ascending: id == "reading")
+            }
             table.addTableColumn(column)
         }
         table.usesAlternatingRowBackgroundColors = true
         table.allowsMultipleSelection = true
         table.setAccessibilityLabel(window.title)
+        table.sortDescriptors = [NSSortDescriptor(key: "reading", ascending: true)]
         table.dataSource = self
         table.delegate = self
         let scroll = NSScrollView()
@@ -357,18 +390,28 @@ private final class CandidateHistoryWindow: NSWindowController, NSTableViewDataS
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
 
+        recent.lineBreakMode = .byTruncatingTail
+        recent.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        undoButton.target = self
+        undoButton.action = #selector(undoLearning(_:))
+        undoButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let last = NSStackView(views: [recent, undoButton])
+        last.distribution = .fill
         deleteButton.target = self
         deleteButton.action = #selector(deleteEntry(_:))
         let close = NSButton(title: InterfaceLanguage.current.text("common.close"), target: self, action: #selector(closeSheet(_:)))
         close.keyEquivalent = "\u{1B}"
         let buttons = NSStackView(views: [deleteButton, close])
         guard let content = window.contentView else { return }
-        for view in [scroll, status, buttons] as [NSView] {
+        for view in [last, scroll, status, buttons] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
         }
         NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: content.topAnchor, constant: 16),
+            last.topAnchor.constraint(equalTo: content.topAnchor, constant: 16),
+            last.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
+            last.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: last.bottomAnchor, constant: 12),
             scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
             scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
             status.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 10),
@@ -388,11 +431,57 @@ private final class CandidateHistoryWindow: NSWindowController, NSTableViewDataS
         parent.beginSheet(window)
     }
 
+    func windowDidBecomeKey(_ notification: Notification) {
+        // The user may have confirmed another conversion while the sheet was open.
+        refreshUndo()
+    }
+
+    private func refreshUndo() {
+        revision += 1
+        let current = revision
+        displayedID = nil
+        undoButton.isEnabled = false
+        recent.stringValue = InterfaceLanguage.current.text("history.no_undo")
+        recent.toolTip = nil
+        requests.async { [weak self] in
+            guard let data = LearningUndoChannel.request(),
+                  let summary = try? JSONDecoder().decode(CandidateHistory.LastLearning.self, from: data) else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, current == self.revision, self.window?.sheetParent != nil else { return }
+                self.displayedID = summary.id
+                let detail = summary.readings.joined() + " → " + summary.candidates.joined()
+                self.recent.stringValue = detail
+                self.recent.toolTip = detail
+                self.undoButton.isEnabled = true
+            }
+        }
+    }
+
+    @objc private func undoLearning(_ sender: Any?) {
+        guard let id = displayedID else { return }
+        revision += 1
+        displayedID = nil
+        undoButton.isEnabled = false
+        requests.async { [weak self] in
+            let response = LearningUndoChannel.request(id)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.reload()
+                let key = response == Data([1]) ? "history.undone" :
+                    (response == Data([0]) ? "history.expired" : "history.undo_failed")
+                self.status.stringValue = InterfaceLanguage.current.text(key)
+            }
+        }
+    }
+
     private func reload() {
+        refreshUndo()
         do {
-            entries = try CandidateHistory.entries()
+            readingOrder = try CandidateHistory.historyEntries()
+            applyOrder()
             status.stringValue = entries.isEmpty ? InterfaceLanguage.current.text("history.empty") : InterfaceLanguage.current.text("history.select_to_delete")
         } catch {
+            readingOrder = []
             entries = []
             status.stringValue = InterfaceLanguage.current.text("history.load_failed")
         }
@@ -401,11 +490,40 @@ private final class CandidateHistoryWindow: NSWindowController, NSTableViewDataS
         deleteButton.isEnabled = false
     }
 
+    private func applyOrder() {
+        guard let sort = table.sortDescriptors.first else { entries = readingOrder; return }
+        if sort.key == "recent" {
+            entries = CandidateHistory.HistoryEntry.ordered(readingOrder, newestFirst: !sort.ascending)
+        } else {
+            entries = sort.ascending ? readingOrder : Array(readingOrder.reversed())
+        }
+    }
+
+    func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
+        let selected = Set(table.selectedRowIndexes.map { entries[$0].candidate })
+        applyOrder()
+        table.reloadData()
+        let indices = entries.indices.filter { selected.contains(entries[$0].candidate) }
+        table.selectRowIndexes(IndexSet(indices), byExtendingSelection: false)
+        if !entries.isEmpty { table.scrollRowToVisible(0) }
+    }
+
     func numberOfRows(in tableView: NSTableView) -> Int { entries.count }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let value = tableColumn?.identifier.rawValue == "reading" ? entries[row].reading : entries[row].text
-        return NSTextField(labelWithString: value)
+        let entry = entries[row]
+        switch tableColumn?.identifier.rawValue {
+        case "reading": return NSTextField(labelWithString: entry.candidate.reading)
+        case "candidate": return NSTextField(labelWithString: entry.candidate.text)
+        default:
+            if let ms = entry.milliseconds {
+                return NSTextField(labelWithString: dateTime.string(from: Date(timeIntervalSince1970: Double(ms) / 1000)))
+            }
+            if let day = entry.day {
+                return NSTextField(labelWithString: legacyDate.string(from: Date(timeIntervalSince1970: Double(day) * 86400)) + " UTC")
+            }
+            return NSTextField(labelWithString: "—")
+        }
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
@@ -413,7 +531,7 @@ private final class CandidateHistoryWindow: NSWindowController, NSTableViewDataS
     }
 
     @objc private func deleteEntry(_ sender: Any?) {
-        let selected = table.selectedRowIndexes.compactMap { entries.indices.contains($0) ? entries[$0] : nil }
+        let selected = table.selectedRowIndexes.compactMap { entries.indices.contains($0) ? entries[$0].candidate : nil }
         guard !selected.isEmpty else { return }
         do {
             try CandidateHistory.forget(selected)
@@ -425,5 +543,49 @@ private final class CandidateHistoryWindow: NSWindowController, NSTableViewDataS
 
     @objc private func closeSheet(_ sender: Any?) {
         if let window { window.sheetParent?.endSheet(window) }
+    }
+}
+
+// The settings app runs separately. Keep the undo journal in the IME and pass a
+// private, per-launch port name only to the settings instance it starts.
+enum LearningUndoChannel {
+    static let environmentKey = "LOCAL_IME_UNDO_PORT"
+    private static let portName = "Sorekana.undo." + UUID().uuidString
+    private static var server: CFMessagePort?
+
+    static func start() -> String? {
+        if let server, CFMessagePortIsValid(server) { return portName }
+        guard let port = CFMessagePortCreateLocal(nil, portName as CFString, { _, _, payload, _ in
+            let response = LearningUndoChannel.reply(to: (payload as Data?) ?? Data())
+            return Unmanaged.passRetained(response as CFData)
+        }, nil, nil) else { return nil }
+        server = port
+        CFMessagePortSetDispatchQueue(port, .main)
+        return portName
+    }
+
+    private static func reply(to request: Data) -> Data {
+        do {
+            if request.isEmpty {
+                return try JSONEncoder().encode(CandidateHistory.lastLearning())
+            }
+            guard let id = UUID(uuidString: String(decoding: request, as: UTF8.self)),
+                  try CandidateHistory.undoLastLearning(id) else { return Data([0]) }
+            CandidateHistory.invalidatePreferences()
+            return Data([1])
+        } catch {
+            return Data()
+        }
+    }
+
+    static func request(_ id: UUID? = nil) -> Data? {
+        guard let name = ProcessInfo.processInfo.environment[environmentKey],
+              let port = CFMessagePortCreateRemote(nil, name as CFString) else { return nil }
+        var reply: Unmanaged<CFData>?
+        let data = Data((id?.uuidString ?? "").utf8)
+        let status = CFMessagePortSendRequest(port, 0, data as CFData, 0.25, 2,
+                                              CFRunLoopMode.defaultMode.rawValue, &reply)
+        let result = reply?.takeRetainedValue() as Data?
+        return status == kCFMessagePortSuccess ? result : nil
     }
 }

@@ -61,6 +61,7 @@ final class Probe: NSObject, IMKTextInput {
 }
 
 extension LocalIMEController {
+    func enableLiveForTest() { liveEnabled = true }
     var isConverting: Bool { composition.request != nil }
     var conversionContext: String? { composition.request?.context }
     var displayedContext: String? { composition.displayedRequest?.context }
@@ -124,6 +125,48 @@ private func startSplit(_ controller: LocalIMEController, _ client: Probe) {
 }
 
 setbuf(stdout, nil)
+
+// Direct Return and explicit candidate selection take different paths.
+// The synthetic field captures record() calls before the database enablement check.
+for live in [false, true] {
+    for explicit in [false, true] {
+        let (controller, client) = field()
+        if live { controller.enableLiveForTest() }
+        type("ittandaijoubu", in: controller, client)
+        let reading = "いったんだいじょうぶ"
+        check(client.markedText == reading, "full reading before confirmation", client)
+        if explicit {
+            send(controller, client, kVK_Space, " ")
+            controller.finishSyntheticConversion(["一旦大丈夫", "いったん大丈夫"])
+            controller.selectSyntheticCandidate("いったん大丈夫")
+        }
+        send(controller, client, kVK_Return, "\r")
+        let expected = explicit ? "いったん大丈夫" : reading
+        let choices = live || explicit ? [LearnedCandidate(reading: reading, text: expected)] : []
+        check(client.document == expected && client.learned.map(\.candidate) == choices,
+              "phrase confirmation live=\(live) explicit=\(explicit)", client)
+    }
+}
+
+do {
+    let (controller, client) = field()
+    controller.enableLiveForTest()
+    type("ittann", in: controller, client)
+    send(controller, client, kVK_Return, "\r")
+    check(client.document == "いったん" && client.learned.map(\.candidate) == [LearnedCandidate(reading: "いったん", text: "いったん")],
+          "live Return learns the committed kana once", client)
+}
+
+do {
+    let (controller, client) = field()
+    type("ittann", in: controller, client)
+    check(client.markedText == "いったん", "kana visible before Space", client)
+    send(controller, client, kVK_Space, " ")
+    send(controller, client, kVK_Return, "\r")
+    check(client.document == "いったん" && client.markedText == nil, "Return accepts visible kana immediately", client)
+    controller.finishSyntheticConversion(["一旦"])
+    check(client.document == "いったん" && client.learned.isEmpty, "late result cannot replace or teach kanji", client)
+}
 
 for (fixture, expected) in [("前の行\n", "前の行\n"), ("前の行\n本文", "前の行\n本文"),
                             ("前の行\r\n\n本文", "前の行\n\n本文"),
@@ -295,8 +338,37 @@ do {
     send(controller, client, kVK_Space, " ")
     controller.finishSyntheticConversion()
     check(client.markedText == "「何の人」", "symbols entered before conversion stay with reading", client)
+    send(controller, client, kVK_Space, " ")
     send(controller, client, kVK_ANSI_Keypad1, "１")
     check(client.markedText == nil && client.document == "「何の人」", "fullwidth candidate number, explicit commit", client)
+}
+
+for live in [false, true] {
+    for pending in [false, true] {
+        for digit in 0...9 {
+            for wide in [false, true] {
+                let (controller, client) = field()
+                if live { controller.enableLiveForTest() }
+                start(controller, client)
+                if !pending { controller.finishSyntheticConversion() }
+                let key = wide ? kVK_ANSI_Keypad1 : kVK_ANSI_1
+                let text = wide ? String(Unicode.Scalar(0xFF10 + digit)!) : String(digit)
+                send(controller, client, key, text)
+                if pending { controller.finishSyntheticConversion() }
+                check(client.document == "何の人" + String(digit) && client.markedText == String(digit),
+                      "digit after Space live=\(live) pending=\(pending) key=\(text)", client)
+            }
+        }
+    }
+}
+
+do {
+    let (controller, client) = field()
+    start(controller, client)
+    controller.finishSyntheticConversion(["何の人", "何のひと"])
+    send(controller, client, kVK_Space, " ")
+    send(controller, client, kVK_ANSI_0, "0")
+    check(client.document == "何のひと0" && client.markedText == "0", "zero after opening list", client)
 }
 
 private func convertHomophone(_ controller: LocalIMEController, _ client: Probe, keys: String = "daichou",
@@ -314,6 +386,14 @@ private func chooseLedger(_ controller: LocalIMEController, _ client: Probe) {
 }
 
 try LocalConversion.saveSettings(["CandidateLearning": "enabled"])
+
+do {
+    let (controller, client) = field()
+    chooseLedger(controller, client)
+    CandidateHistory.invalidatePreferences()
+    convertHomophone(controller, client)
+    check(client.markedText == "大腸", "undo clears the same-field temporary preference", client)
+}
 
 do {
     let (controller, client) = field()
@@ -394,6 +474,7 @@ do {
     let (controller, client) = field()
     convertHomophone(controller, client, candidates: ["台帳", "大腸"])
     send(controller, client, kVK_Return, "\r")
+    check(client.learned.map(\.candidate.text) == ["台帳"], "Return learns the first candidate exactly once", client)
     convertHomophone(controller, client)
     check(client.markedText == "大腸", "confirming the untouched default does not seed a preference", client)
 }
